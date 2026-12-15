@@ -40,8 +40,7 @@ rule create_consensus:
 rule merge_aln_and_cons_together:
     """Merge per-reference BAMs and concatenate per-reference consensus FASTAs into final per-sample outputs."""
     input:
-        bam=ctx.get_all_bams_for_sample,
-        bai=lambda wildcards: [f"{bam}.bai" for bam in ctx.get_all_bams_for_sample(wildcards)],
+        unpack(ctx.get_all_bams_for_sample),
         fastas=lambda wildcards: [
             ctx.res_path(f"{wildcards.sample}/consensus/{wildcards.sample}_{reference}_consensus.fa")
             for reference in ctx.samples_map[wildcards.sample].references

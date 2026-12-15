@@ -278,26 +278,23 @@ class WorkflowContext:
             "ref_sa": f"{ref}.sa",
         }
 
+    def _bam_path(self, sample: Sample, reference: str) -> str:
+        """Build the trimmed or untrimmed per-reference BAM path for a sample."""
+
+        suffix = "sorted.filtered.trimmed.bam" if sample.is_trimmed else "sorted.filtered.bam"
+        return self.res_path(f"{sample.name}/mapping/{sample.name}_{reference}.{suffix}")
+
     def get_bam_input(self, wildcards: Any) -> str:
         """Select the primer-trimmed or untrimmed per-reference BAM path for downstream rules."""
 
-        sample = self.samples_map[wildcards.sample]
-        suffix = "sorted.filtered.trimmed.bam" if sample.is_trimmed else "sorted.filtered.bam"
-        return self.res_path(
-            f"{wildcards.sample}/mapping/{wildcards.sample}_{wildcards.reference}.{suffix}"
-        )
+        return self._bam_path(self.samples_map[wildcards.sample], wildcards.reference)
 
-    def get_all_bams_for_sample(self, wildcards: Any) -> list[str]:
-        """Return all per-reference BAM paths (trimmed if BED is set, else untrimmed) for a sample."""
+    def get_all_bams_for_sample(self, wildcards: Any) -> dict[str, list[str]]:
+        """Return all per-reference BAM and BAI paths (trimmed if BED is set, else untrimmed) for a sample."""
 
         sample = self.samples_map[wildcards.sample]
-        suffix = "sorted.filtered.trimmed.bam" if sample.is_trimmed else "sorted.filtered.bam"
-        return [
-            self.res_path(
-                f"{wildcards.sample}/mapping/{wildcards.sample}_{reference}.{suffix}"
-            )
-            for reference in sample.references
-        ]
+        bams = [self._bam_path(sample, reference) for reference in sample.references]
+        return {"bam": bams, "bai": [f"{bam}.bai" for bam in bams]}
 
     def get_respro_db(self, wildcards: Any) -> str:
         """Return the configured ResistanceProfiler database path for a sample, or an empty string."""

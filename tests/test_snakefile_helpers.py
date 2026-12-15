@@ -191,10 +191,16 @@ class TestWorkflowContext:
         wc_untrimmed = SimpleNamespace(sample="s_untrimmed", reference="ref_b")
         assert ctx.get_bam_input(wc_trimmed) == "out/s_trimmed/mapping/s_trimmed_ref_a.sorted.filtered.trimmed.bam"
         assert ctx.get_bam_input(wc_untrimmed) == "out/s_untrimmed/mapping/s_untrimmed_ref_b.sorted.filtered.bam"
-        assert ctx.get_all_bams_for_sample(wc_untrimmed) == [
-            "out/s_untrimmed/mapping/s_untrimmed_ref_a.sorted.filtered.bam",
-            "out/s_untrimmed/mapping/s_untrimmed_ref_b.sorted.filtered.bam",
-        ]
+        assert ctx.get_all_bams_for_sample(wc_untrimmed) == {
+            "bam": [
+                "out/s_untrimmed/mapping/s_untrimmed_ref_a.sorted.filtered.bam",
+                "out/s_untrimmed/mapping/s_untrimmed_ref_b.sorted.filtered.bam",
+            ],
+            "bai": [
+                "out/s_untrimmed/mapping/s_untrimmed_ref_a.sorted.filtered.bam.bai",
+                "out/s_untrimmed/mapping/s_untrimmed_ref_b.sorted.filtered.bam.bai",
+            ],
+        }
         assert ctx.get_amplicon_bed(wc_trimmed) == "out/s_trimmed/s_trimmed.amplicons.bed"
         assert ctx.get_amplicon_bed(wc_untrimmed) == []
         assert ctx.get_respro_db(wc_trimmed) == str(files["respro_db"])
