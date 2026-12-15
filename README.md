@@ -33,6 +33,8 @@ workflow/
     annotation.smk            # Optional ResistanceProfiler phenotyping
     reporting.smk             # Amplicon BED conversion, BAMdash visualization, run summary report
   scripts/                    # Pipeline helper and CLI scripts (+ Jinja2 report templates)
+  schemas/
+    config.schema.yaml        # JSON Schema (Draft 2020-12) validating all config parameters
   envs/                       # Per-rule Conda environment definitions (conda-forge/bioconda/nodefaults)
 tests/                        # Unit tests for pipeline scripts
 ```
@@ -99,10 +101,10 @@ See `example_sample_sheet.csv` for a template. Example format (dummy paths):
 
 ## Output layout
 
-All workflow outputs and rule logs are written under `res_dir` from `config/config.yaml`:
+All workflow outputs and rule logs are written under `results_dir` from `config/config.yaml`:
 
 ```text
-<res_dir>/
+<results_dir>/
   report_summary.html
   logs/
     copy_reference/
@@ -130,11 +132,16 @@ All workflow outputs and rule logs are written under `res_dir` from `config/conf
     variants/                   # temporary intermediates
 ```
 
-All rule logs are self-contained under `<res_dir>/logs/`.
+All rule logs are self-contained under `<results_dir>/logs/`.
 
 ## Configuration
 
-Workflow parameters and defaults are defined in `config/config.yaml`. Override individual values on the CLI with `--config key=value` or pass an alternate config file via `--configfile path/to/my_config.yaml`.
+All workflow parameters use a flat, self-explanatory `snake_case` convention (`<stage_or_tool>_<parameter_name>`) defined in [`config/config.yaml`](config/config.yaml) and validated at workflow startup against [`workflow/schemas/config.schema.yaml`](workflow/schemas/config.schema.yaml) (JSON Schema Draft 2020-12):
+
+- **Strict validation:** `additionalProperties: false` ensures typos or unknown keys fail fast before any job is scheduled.
+- **Type & range checks:** Numeric thresholds (e.g., `mapping_min_mapq`, integer SAM bitmasks `mapping_required_sam_flags`/`mapping_excluded_sam_flags`, allele frequencies in `[0.0, 1.0]`) and enums (`bcftools_norm_ref_mismatch_action`, `bcftools_norm_sort_mode`) are enforced automatically.
+- **Defaults:** Supplying a minimal `--configfile` containing only `sample_sheet` populates all remaining parameters from `workflow/schemas/config.schema.yaml`.
+- **Overrides:** Override individual values on the CLI with `--config key=value` (for example `--config results_dir=out mapping_min_mapq=20`) or pass an alternate YAML via `--configfile path/to/my_config.yaml`.
 
 ## Running the workflow
 

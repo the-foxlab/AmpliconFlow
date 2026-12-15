@@ -187,10 +187,10 @@ class WorkflowContext:
     def __init__(
         self,
         samples_map: Mapping[str, Sample],
-        res_dir: str = "results",
+        results_dir: str = "results",
     ) -> None:
         self.samples_map: dict[str, Sample] = dict(samples_map)
-        self.res_dir: Path = Path(res_dir)
+        self.results_dir: Path = Path(results_dir)
         self.samples: list[str] = sorted(self.samples_map.keys())
         self.all_references: list[str] = sorted(
             {ref for sample in self.samples_map.values() for ref in sample.references}
@@ -210,13 +210,13 @@ class WorkflowContext:
             raise ValueError("sample_sheet is required")
         return cls(
             samples_map=load_samples_from_sheet(sample_sheet),
-            res_dir=cfg.get("res_dir", "results"),
+            results_dir=cfg.get("results_dir", "results"),
         )
 
     def res_path(self, path_fragment: str) -> str:
         """Join a path fragment under the workflow result directory."""
 
-        return str(self.res_dir / path_fragment)
+        return str(self.results_dir / path_fragment)
 
     def get_masking_input(self, wildcards: Any) -> dict[str, str]:
         """Resolve FASTA and BED inputs for mask_reference from a reference ID."""

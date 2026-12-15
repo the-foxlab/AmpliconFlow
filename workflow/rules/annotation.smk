@@ -15,11 +15,11 @@ rule profile_with_respro:
         stdout=ctx.res_path("logs/{sample}/profile_with_respro.stdout.log"),
         stderr=ctx.res_path("logs/{sample}/profile_with_respro.stderr.log"),
     params:
-        depth=config.get("respro_min_depth", 10),
-        af=config.get("respro_min_af", 0.01),
-        json="-e json" if config.get("respro_export_json", True) else "",
-        pdf="-e pdf" if config.get("respro_export_pdf", True) else "",
-        tsv="-e tsv" if config.get("respro_export_tsv", True) else "",
+        min_depth=config["respro_min_depth"],
+        min_allele_frequency=config["respro_min_allele_frequency"],
+        export_json_flag="-e json" if config["respro_export_json"] else "",
+        export_pdf_flag="-e pdf" if config["respro_export_pdf"] else "",
+        export_tsv_flag="-e tsv" if config["respro_export_tsv"] else "",
     threads: 1
     resources:
         mem_mb=4096,
@@ -29,6 +29,7 @@ rule profile_with_respro:
         """
         respro vcf --project {input.respro_db:q} --vcf {input.vcf:q} --ref-fasta {input.ref:q} \
             --sample {wildcards.sample:q} --bam {input.bam:q} \
-            --min-depth {params.depth} --min-af {params.af} {params.json} {params.pdf} {params.tsv} \
+            --min-depth {params.min_depth} --min-af {params.min_allele_frequency} \
+            {params.export_json_flag} {params.export_pdf_flag} {params.export_tsv_flag} \
             --output {output.html:q} > {log.stdout:q} 2> {log.stderr:q};
         """

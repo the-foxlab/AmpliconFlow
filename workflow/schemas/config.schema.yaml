@@ -1,0 +1,384 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+title: AmpliconFlow Configuration Schema
+description: >
+  JSON Schema validating all AmpliconFlow Snakemake workflow configuration parameters.
+  Keys use a flat snake_case naming convention for direct Workflow Hub ingestion and
+  CLI --config overrides. Unknown or deprecated keys fail validation immediately.
+type: object
+additionalProperties: false
+required:
+  - sample_sheet
+properties:
+  # General workflow I/O
+  sample_sheet:
+    type: string
+    minLength: 1
+    default: "example_sample_sheet.csv"
+    description: >
+      Path to the CSV sample sheet with required columns (sample, reference_fasta, r1, r2)
+      and optional columns (bed, respro_db).
+  results_dir:
+    type: string
+    minLength: 1
+    default: "results"
+    description: >
+      Root output directory where all workflow results, per-sample outputs, staged references,
+      and rule log files are written.
+
+  # Read QC and adapter/quality trimming (fastp)
+  fastp_min_base_quality:
+    type: integer
+    minimum: 0
+    maximum: 93
+    default: 20
+    description: >
+      Minimum Phred base quality score for a base to be considered qualified in fastp
+      (--qualified_quality_phred).
+  fastp_min_read_length:
+    type: integer
+    minimum: 1
+    default: 30
+    description: >
+      Minimum read length in bases required to retain a read after fastp trimming
+      (--length_required).
+  fastp_extra_args:
+    type: string
+    default: ""
+    description: >
+      Additional command-line flags passed verbatim to fastp.
+
+  # Read alignment (BWA MEM)
+  bwa_min_alignment_score:
+    type: integer
+    minimum: 0
+    default: 30
+    description: >
+      Minimum alignment score required by BWA MEM to emit an alignment (bwa mem -T).
+  bwa_max_xa_hits:
+    type: integer
+    minimum: 0
+    default: 5
+    description: >
+      Maximum number of alternative hits scoring >80% of the best alignment to report in the
+      XA tag (bwa mem -h).
+  bwa_extra_args:
+    type: string
+    default: ""
+    description: >
+      Additional command-line flags passed verbatim to bwa mem.
+
+  # Post-mapping alignment filtering (samtools view)
+  mapping_required_sam_flags:
+    type: integer
+    minimum: 0
+    maximum: 4095
+    default: 3
+    description: >
+      SAM bitmask of flags that must all be set to retain a mapped read (samtools view -f;
+      default 3 requires paired and properly paired reads).
+  mapping_excluded_sam_flags:
+    type: integer
+    minimum: 0
+    maximum: 4095
+    default: 4
+    description: >
+      SAM bitmask of flags for which any set bit excludes a read (samtools view -F;
+      default 4 excludes unmapped reads).
+  mapping_min_mapq:
+    type: integer
+    minimum: 0
+    maximum: 255
+    default: 15
+    description: >
+      Minimum mapping quality (MAPQ) required to retain an alignment after BWA MEM mapping
+      (samtools view -q).
+
+  # Amplicon primer trimming (iVar trim)
+  ivar_trim_min_read_length:
+    type: integer
+    minimum: 1
+    default: 50
+    description: >
+      Minimum read length in bases retained after iVar primer and sliding-window quality
+      trimming (ivar trim -m).
+  ivar_trim_primer_offset:
+    type: integer
+    minimum: 0
+    default: 0
+    description: >
+      Primer coordinate offset in bases applied by iVar trim when identifying primer-derived
+      read ends (ivar trim -x).
+  ivar_trim_min_base_quality:
+    type: integer
+    minimum: 0
+    maximum: 93
+    default: 20
+    description: >
+      Minimum Phred base quality threshold for sliding-window quality trimming in iVar trim
+      (ivar trim -q).
+  ivar_trim_sliding_window_size:
+    type: integer
+    minimum: 1
+    default: 4
+    description: >
+      Sliding window width in bases used for quality trimming in iVar trim (ivar trim -s).
+
+  # Consensus calling (samtools mpileup + iVar consensus)
+  consensus_include_anomalous_pairs:
+    type: boolean
+    default: true
+    description: >
+      Include anomalous read pairs in samtools mpileup during consensus generation
+      (samtools mpileup -A).
+  consensus_output_zero_depth_positions:
+    type: boolean
+    default: true
+    description: >
+      Output all reference positions including zero-coverage sites in samtools mpileup during
+      consensus generation (samtools mpileup -a).
+  consensus_max_pileup_depth:
+    type: integer
+    minimum: 0
+    default: 0
+    description: >
+      Maximum per-file read depth in samtools mpileup for consensus calling
+      (samtools mpileup -d; 0 disables depth capping).
+  consensus_mpileup_min_base_quality:
+    type: integer
+    minimum: 0
+    maximum: 93
+    default: 0
+    description: >
+      Minimum Phred base quality for samtools mpileup input to iVar consensus
+      (samtools mpileup -Q).
+  consensus_min_base_quality:
+    type: integer
+    minimum: 0
+    maximum: 93
+    default: 30
+    description: >
+      Minimum Phred base quality required by iVar consensus to count a base at a position
+      (ivar consensus -q).
+  consensus_min_allele_frequency:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.75
+    description: >
+      Minimum allele frequency threshold (0.0-1.0) required by iVar consensus to call an
+      unambiguous base (ivar consensus -t).
+  consensus_min_insertion_frequency:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.75
+    description: >
+      Minimum insertion frequency threshold (0.0-1.0) required by iVar consensus to include an
+      insertion in the consensus sequence (ivar consensus -c).
+  consensus_min_depth:
+    type: integer
+    minimum: 0
+    default: 20
+    description: >
+      Minimum read depth required by iVar consensus to call a base instead of N
+      (ivar consensus -m).
+
+  # Variant calling (samtools mpileup + iVar variants)
+  ivar_variants_include_anomalous_pairs:
+    type: boolean
+    default: true
+    description: >
+      Include anomalous read pairs in samtools mpileup during iVar variant calling
+      (samtools mpileup -A).
+  ivar_variants_max_pileup_depth:
+    type: integer
+    minimum: 0
+    default: 0
+    description: >
+      Maximum per-file read depth in samtools mpileup for iVar variant calling
+      (samtools mpileup -d; 0 disables depth capping).
+  ivar_variants_disable_baq:
+    type: boolean
+    default: true
+    description: >
+      Disable per-Base Alignment Quality (BAQ) recalculation in samtools mpileup for iVar
+      variant calling (samtools mpileup -B).
+  ivar_variants_mpileup_min_base_quality:
+    type: integer
+    minimum: 0
+    maximum: 93
+    default: 0
+    description: >
+      Minimum Phred base quality for samtools mpileup input to iVar variants
+      (samtools mpileup -Q).
+  ivar_variants_min_base_quality:
+    type: integer
+    minimum: 0
+    maximum: 93
+    default: 30
+    description: >
+      Minimum Phred base quality required by iVar variants to count a base during variant
+      calling (ivar variants -q).
+  ivar_variants_min_allele_frequency:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.0
+    description: >
+      Minimum allele frequency threshold (0.0-1.0) for iVar variant calling
+      (ivar variants -t; 0.0 emits all candidates for downstream filtering).
+
+  # Variant filtering (lofreq filter)
+  variant_filter_disable_lofreq_defaults:
+    type: boolean
+    default: true
+    description: >
+      Disable LoFreq built-in statistical filters when filtering iVar-derived VCFs
+      (lofreq filter --no-defaults).
+  variant_filter_min_depth:
+    type: integer
+    minimum: 0
+    default: 20
+    description: >
+      Minimum read depth required to retain a variant during lofreq filter
+      (lofreq filter -v).
+  variant_filter_max_depth:
+    type: integer
+    minimum: 0
+    default: 0
+    description: >
+      Maximum read depth allowed during lofreq filter (lofreq filter -V; 0 disables the upper
+      depth cutoff).
+  variant_filter_min_allele_frequency:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.1
+    description: >
+      Minimum variant allele frequency (0.0-1.0) required to retain a variant during
+      lofreq filter (lofreq filter -a).
+  variant_filter_max_allele_frequency:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.0
+    description: >
+      Maximum variant allele frequency (0.0-1.0) allowed during lofreq filter
+      (lofreq filter -A; 0.0 disables the upper allele frequency cutoff).
+
+  # Variant normalization (bcftools norm)
+  bcftools_norm_ref_mismatch_action:
+    type: string
+    enum:
+      - "e"
+      - "w"
+      - "x"
+      - "s"
+      - "wx"
+      - "ws"
+    default: "w"
+    description: >
+      Action taken by bcftools norm when a VCF REF allele does not match the reference FASTA
+      (--check-ref): e=exit, w=warn, x=exclude, s=set, wx=warn+exclude, ws=warn+set.
+  bcftools_norm_site_window:
+    type: integer
+    minimum: 1
+    default: 1000
+    description: >
+      Buffer window in bases used by bcftools norm to re-sort records shifted during indel
+      left-alignment (--site-win).
+  bcftools_norm_sort_mode:
+    type: string
+    enum:
+      - "pos"
+      - "lex"
+    default: "pos"
+    description: >
+      Record sort order used by bcftools norm (--sort): pos (genomic coordinate) or lex
+      (lexicographical).
+
+  # Tabular variant field extraction (SnpSift extractFields)
+  snpsift_extract_fields:
+    type: array
+    minItems: 1
+    items:
+      type: string
+      minLength: 1
+    default:
+      - "CHROM"
+      - "POS"
+      - "REF"
+      - "ALT"
+      - "FILTER"
+      - "DP"
+      - "AF"
+    description: >
+      Ordered list of VCF fields extracted into the per-sample tabular variant summary by
+      SnpSift extractFields.
+
+  # Alignment coverage visualization (BAMdash)
+  bamdash_bin_size:
+    type: integer
+    minimum: 1
+    default: 10
+    description: >
+      Genomic bin width in bases used by BAMdash to aggregate coverage tracks (bamdash -bs).
+  bamdash_min_coverage_threshold:
+    type: integer
+    minimum: 0
+    default: 10
+    description: >
+      Read depth threshold used by BAMdash to calculate genome and amplicon recovery
+      percentages (bamdash -c).
+  bamdash_min_base_quality:
+    type: integer
+    minimum: 0
+    maximum: 93
+    default: 30
+    description: >
+      Minimum Phred base quality counted by BAMdash when computing coverage statistics
+      (bamdash -q).
+  bamdash_export_svg:
+    type: boolean
+    default: true
+    description: >
+      Export static SVG coverage plots alongside interactive HTML outputs in BAMdash and
+      embed them in report_summary.html.
+  bamdash_offline_mode:
+    type: boolean
+    default: false
+    description: >
+      Embed Plotly JavaScript assets offline inside BAMdash HTML files instead of loading
+      from a CDN (bamdash --offline).
+
+  # Antiviral resistance profiling (ResistanceProfiler / respro)
+  respro_min_allele_frequency:
+    type: number
+    minimum: 0.0
+    maximum: 1.0
+    default: 0.01
+    description: >
+      Minimum variant allele frequency (0.0-1.0) evaluated by ResistanceProfiler when
+      genotyping antiviral resistance mutations (respro --min-af).
+  respro_min_depth:
+    type: integer
+    minimum: 0
+    default: 10
+    description: >
+      Minimum read depth required by ResistanceProfiler at evaluated mutation sites
+      (respro --min-depth).
+  respro_export_pdf:
+    type: boolean
+    default: true
+    description: >
+      Export a PDF resistance profiling report alongside the HTML report (-e pdf).
+  respro_export_json:
+    type: boolean
+    default: true
+    description: >
+      Export a JSON resistance profiling summary alongside the HTML report (-e json).
+  respro_export_tsv:
+    type: boolean
+    default: true
+    description: >
+      Export a TSV resistance profiling table alongside the HTML report (-e tsv).

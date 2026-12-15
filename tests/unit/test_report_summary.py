@@ -95,7 +95,7 @@ def test_cli_main_renders_report(tmp_path: Path) -> None:
 	bamdash_txt.write_text(f"{stage}\n")
 	variants_txt.write_text(f"{variants}\n")
 	references_txt.write_text(json.dumps({"sample": ["ref"]}))
-	config_yaml.write_text("res_dir: results\nbamdash_coverage: 10\nextra: '<tag>'\n")
+	config_yaml.write_text("results_dir: results\nbamdash_min_coverage_threshold: 10\nextra: '<tag>'\n")
 	sample_sheet_csv.write_text("sample,reference_fasta,r1,r2\nsample,ref.fa,r1.fq,r2.fq\n")
 	respro_txt.write_text(json.dumps({"sample": "sample/sample.respro.html"}))
 
@@ -113,7 +113,7 @@ def test_cli_main_renders_report(tmp_path: Path) -> None:
 	assert "181" in content and "42" in content
 	assert "data:image/svg+xml;base64," not in content
 	assert "<details class=\"config-block\">" in content
-	assert "res_dir: results\nbamdash_coverage: 10\nextra: &#39;&lt;tag&gt;&#39;" in content
+	assert "results_dir: results\nbamdash_min_coverage_threshold: 10\nextra: &#39;&lt;tag&gt;&#39;" in content
 	assert 'data-copy-block aria-label="Copy run configuration"' in content
 	assert "Sample sheet" in content
 	assert "sample,reference_fasta,r1,r2\nsample,ref.fa,r1.fq,r2.fq" in content

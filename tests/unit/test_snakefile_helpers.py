@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -115,7 +115,7 @@ class TestLoadSamplesFromSheetWhitespace:
 
     def test_example_sample_sheet_has_no_spaces_after_commas(self) -> None:
         # Arrange
-        sheet_path = Path(__file__).resolve().parent.parent / "example_sample_sheet.csv"
+        sheet_path = Path(__file__).resolve().parents[2] / "example_sample_sheet.csv"
 
         # Act
         lines = sheet_path.read_text(encoding="utf-8").splitlines()
@@ -163,7 +163,7 @@ class TestWorkflowContext:
             f"s_untrimmed,{files['fasta']},,,{files['r1']},{files['r2']}\n",
             encoding="utf-8",
         )
-        ctx = WorkflowContext.from_config({"sample_sheet": str(sheet), "res_dir": "out"})
+        ctx = WorkflowContext.from_config({"sample_sheet": str(sheet), "results_dir": "out"})
         trimmed_ref_id = ctx.samples_map["s_trimmed"].ref_id
         untrimmed_ref_id = ctx.samples_map["s_untrimmed"].ref_id
 
@@ -222,4 +222,5 @@ class TestWorkflowContext:
         }
         assert bwa_files["ref"] == f"out/references/{trimmed_ref_id}/{trimmed_ref_id}.masked.fasta"
         assert bwa_files["ref_bwt"] == f"{bwa_files['ref']}.bwt"
+
 
