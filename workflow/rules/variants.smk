@@ -1,25 +1,27 @@
 # Variant calling, VCF conversion, filtering, normalization, merging, and field extraction rules.
 
+from snakefile_helpers import format_snpsift_fields
+
 
 rule call_variants_ivar:
     """Call per-reference variants with samtools mpileup and iVar variants."""
     input:
-        bam=get_bam_input,
-        ref=_get_indexed_reference_fasta,
-        ref_index=_get_indexed_reference_fasta_index,
+        bam=ctx.get_bam_input,
+        ref=ctx.get_indexed_reference_fasta,
+        ref_index=ctx.get_indexed_reference_fasta_index,
     output:
-        temp_fasta=temp(_append_res_dir("{sample}/variants/{sample}_{reference}_temp_ref_file.fasta")),
-        temp_fai=temp(_append_res_dir("{sample}/variants/{sample}_{reference}_temp_ref_file.fasta.fai")),
-        tsv=temp(_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.tsv")),
+        temp_fasta=temp(ctx.res_path("{sample}/variants/{sample}_{reference}_temp_ref_file.fasta")),
+        temp_fai=temp(ctx.res_path("{sample}/variants/{sample}_{reference}_temp_ref_file.fasta.fai")),
+        tsv=temp(ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.tsv")),
     log:
-        stdout=_append_res_dir("logs/{sample}/call_variants_ivar_{reference}.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/call_variants_ivar_{reference}.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/call_variants_ivar_{reference}.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/call_variants_ivar_{reference}.stderr.log"),
     params:
         mpileup_A="-A" if config.get("ivar_variant_mpileup_A", True) else "",
         mpileup_d=config.get("ivar_variant_mpileup_d", 0),
         mpileup_B="-B" if config.get("ivar_variant_mpileup_B", True) else "",
         mpileup_Q=config.get("ivar_variant_mpileup_Q", 0),
-        ivar_prefix=lambda wildcards: _append_res_dir(
+        ivar_prefix=lambda wildcards: ctx.res_path(
             f"{wildcards.sample}/variants/{wildcards.sample}_{wildcards.reference}.ivar"
         ),
         ivar_q=config.get("ivar_variant_min_variant_quality", 30),
@@ -43,13 +45,13 @@ rule call_variants_ivar:
 rule transform_ivar_to_vcf:
     """Convert an iVar TSV variant table into VCFv4.2 format."""
     input:
-        ivar_tsv=_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.tsv"),
+        ivar_tsv=ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.tsv"),
         script=workflow.source_path("../scripts/ivar_variants_to_vcf.py"),
     output:
-        vcf=temp(_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.vcf")),
+        vcf=temp(ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.vcf")),
     log:
-        stdout=_append_res_dir("logs/{sample}/transform_ivar_to_vcf_{reference}.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/transform_ivar_to_vcf_{reference}.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/transform_ivar_to_vcf_{reference}.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/transform_ivar_to_vcf_{reference}.stderr.log"),
     threads: 1
     resources:
         mem_mb=1024,
@@ -64,12 +66,12 @@ rule transform_ivar_to_vcf:
 rule filter_variants_lofreq:
     """Filter per-reference VCF variants by depth and allele frequency using lofreq filter."""
     input:
-        vcf=_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.vcf"),
+        vcf=ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.vcf"),
     output:
-        vcf=temp(_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.vcf")),
+        vcf=temp(ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.vcf")),
     log:
-        stdout=_append_res_dir("logs/{sample}/filter_variants_lofreq_{reference}.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/filter_variants_lofreq_{reference}.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/filter_variants_lofreq_{reference}.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/filter_variants_lofreq_{reference}.stderr.log"),
     params:
         lofreq_no_defaults="--no-defaults " if config.get("lofreq_filter_no_defaults", True) else "",
         lofreq_v=config.get("lofreq_filter_v", 20),
@@ -91,17 +93,17 @@ rule filter_variants_lofreq:
 rule bcftools_normalize_variants:
     """Compress, index, and left-align/normalize per-reference VCF variants with bcftools norm."""
     input:
-        vcf=_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.vcf"),
-        ref=_get_indexed_reference_fasta,
-        ref_index=_get_indexed_reference_fasta_index,
+        vcf=ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.vcf"),
+        ref=ctx.get_indexed_reference_fasta,
+        ref_index=ctx.get_indexed_reference_fasta_index,
     output:
-        vcf=temp(_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.normalized.vcf.gz")),
-        tbi=temp(_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.normalized.vcf.gz.tbi")),
-        input_gz=temp(_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.vcf.gz")),
-        input_csi=temp(_append_res_dir("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.vcf.gz.csi")),
+        vcf=temp(ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.normalized.vcf.gz")),
+        tbi=temp(ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.normalized.vcf.gz.tbi")),
+        input_gz=temp(ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.vcf.gz")),
+        input_csi=temp(ctx.res_path("{sample}/variants/{sample}_{reference}.ivar.lofreq_filtered.vcf.gz.csi")),
     log:
-        stdout=_append_res_dir("logs/{sample}/bcftools_normalize_variants_{reference}.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/bcftools_normalize_variants_{reference}.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/bcftools_normalize_variants_{reference}.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/bcftools_normalize_variants_{reference}.stderr.log"),
     params:
         check_ref=config.get("bcftools_normalize_check_ref", "w"),
         site_win=config.get("bcftools_normalize_site_win", 1000),
@@ -126,22 +128,22 @@ rule merge_vcfs_together:
     """Concatenate normalized per-reference VCFs into a single per-sample VCF."""
     input:
         vcfs=lambda wildcards: [
-            _append_res_dir(
+            ctx.res_path(
                 f"{wildcards.sample}/variants/{wildcards.sample}_{reference}.ivar.lofreq_filtered.normalized.vcf.gz"
             )
-            for reference in SAMPLES_MAP[wildcards.sample]["references"]
+            for reference in ctx.samples_map[wildcards.sample]["references"]
         ],
         tbis=lambda wildcards: [
-            _append_res_dir(
+            ctx.res_path(
                 f"{wildcards.sample}/variants/{wildcards.sample}_{reference}.ivar.lofreq_filtered.normalized.vcf.gz.tbi"
             )
-            for reference in SAMPLES_MAP[wildcards.sample]["references"]
+            for reference in ctx.samples_map[wildcards.sample]["references"]
         ],
     output:
-        merged_vcfs=_append_res_dir("{sample}/{sample}.vcf"),
+        merged_vcfs=ctx.res_path("{sample}/{sample}.vcf"),
     log:
-        stdout=_append_res_dir("logs/{sample}/merge_vcfs_together.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/merge_vcfs_together.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/merge_vcfs_together.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/merge_vcfs_together.stderr.log"),
     threads: 1
     resources:
         mem_mb=2048,
@@ -156,13 +158,13 @@ rule merge_vcfs_together:
 rule snpsift_extract_fields:
     """Extract configured VCF fields into a tab-separated per-sample variant table using SnpSift."""
     input:
-        vcf=_append_res_dir("{sample}/{sample}.vcf"),
+        vcf=ctx.res_path("{sample}/{sample}.vcf"),
     output:
-        tsv=_append_res_dir("{sample}/{sample}_variants.tsv"),
+        tsv=ctx.res_path("{sample}/{sample}_variants.tsv"),
     log:
-        stderr=_append_res_dir("logs/{sample}/snpsift_extract_fields.stderr.log"),
+        stderr=ctx.res_path("logs/{sample}/snpsift_extract_fields.stderr.log"),
     params:
-        fields=_snpsift_fields(),
+        fields=format_snpsift_fields(config),
     threads: 1
     resources:
         mem_mb=2048,

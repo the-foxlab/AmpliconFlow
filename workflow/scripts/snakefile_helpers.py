@@ -153,121 +153,11 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, dict[str, Any]]:
     return samples
 
 
-def load_samples(cfg: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    """Load sample map from config values."""
-
-    sample_sheet = cfg.get("sample_sheet")
-    if not sample_sheet:
-        raise ValueError("sample_sheet is required")
-    return load_samples_from_sheet(sample_sheet)
-
-
-def append_res_dir(res_dir: str, path_fragment: str) -> str:
-    """Join a path fragment under the workflow result directory."""
-
-    return str(Path(res_dir) / path_fragment)
-
-
-def build_bwa_file_names(sample_entry: Mapping[str, Any], res_dir: str) -> dict[str, str]:
-    """Build all reference index paths needed by BWA and samtools."""
-
-    hash_value = str(sample_entry["reference_hash"])
-    ref_type = "masked" if sample_entry["bed"] else "unmasked"
-    ref = append_res_dir(res_dir, f"references/{hash_value}/{hash_value}.{ref_type}.fasta")
-    return {
-        "ref": ref,
-        "ref_fai": f"{ref}.fai",
-        "ref_amb": f"{ref}.amb",
-        "ref_ann": f"{ref}.ann",
-        "ref_bwt": f"{ref}.bwt",
-        "ref_pac": f"{ref}.pac",
-        "ref_sa": f"{ref}.sa",
-    }
-
-
 def build_wildcard_regex(values: Iterable[str]) -> str:
     """Build a longest-first escaped regex alternation for Snakemake wildcard constraints."""
 
     ordered = sorted(set(values), key=lambda value: (-len(value), value))
     return "|".join(re.escape(value) for value in ordered)
-
-
-def all_bwa_files(wildcards: Any, samples_map: Mapping[str, Any], res_dir: str) -> dict[str, str]:
-    """Return all BWA/samtools reference index paths for a sample."""
-
-    return build_bwa_file_names(samples_map[wildcards.sample], res_dir)
-
-
-def respro_db_file(wildcards: Any, samples_map: Mapping[str, Any]) -> str:
-    """Return the configured ResistanceProfiler database path for a sample, or an empty string."""
-
-    return samples_map[wildcards.sample].get("respro_db") or ""
-
-
-def indexed_reference_fasta(wildcards: Any, samples_map: Mapping[str, Any], res_dir: str) -> str:
-    """Return the staged reference FASTA path for a sample."""
-
-    return build_bwa_file_names(samples_map[wildcards.sample], res_dir)["ref"]
-
-
-def indexed_reference_fasta_index(wildcards: Any, samples_map: Mapping[str, Any], res_dir: str) -> str:
-    """Return the staged reference FASTA index (.fai) path for a sample."""
-
-    return build_bwa_file_names(samples_map[wildcards.sample], res_dir)["ref_fai"]
-
-
-def masking_input(wildcards: Any, hash_to_files: Mapping[str, list[str | None]]) -> dict[str, str]:
-    """Resolve FASTA and BED inputs for mask_reference from a reference hash."""
-
-    fasta_fn, bed_fn = hash_to_files[wildcards.hash_value]
-    if not bed_fn or not fasta_fn:
-        raise ValueError(
-            f"Reference {fasta_fn} has no BED file, but mask_reference was triggered"
-        )
-    return {"ref": fasta_fn, "bed": bed_fn}
-
-
-def unmasked_reference_fasta(wildcards: Any, hash_to_files: Mapping[str, list[str | None]]) -> str:
-    """Resolve the raw FASTA input for copy_reference from a reference hash."""
-
-    fasta_fn, bed_fn = hash_to_files[wildcards.hash_value]
-    if bed_fn or not fasta_fn:
-        raise ValueError(
-            f"Reference {wildcards.hash_value} has a BED file, "
-            "but mask_reference was not triggered"
-        )
-    return fasta_fn
-
-
-def bam_input_for_reference(wildcards: Any, samples_map: Mapping[str, Any], res_dir: str) -> str:
-    """Select the primer-trimmed or untrimmed per-reference BAM path for downstream rules."""
-
-    suffix = (
-        "sorted.filtered.trimmed.bam"
-        if samples_map[wildcards.sample]["bed"]
-        else "sorted.filtered.bam"
-    )
-    return append_res_dir(
-        res_dir,
-        f"{wildcards.sample}/mapping/{wildcards.sample}_{wildcards.reference}.{suffix}",
-    )
-
-
-def all_bams_for_sample(wildcards: Any, samples_map: Mapping[str, Any], res_dir: str) -> list[str]:
-    """Return all per-reference BAM paths (trimmed if BED is set, else untrimmed) for a sample."""
-
-    suffix = (
-        "sorted.filtered.trimmed.bam"
-        if samples_map[wildcards.sample]["bed"]
-        else "sorted.filtered.bam"
-    )
-    return [
-        append_res_dir(
-            res_dir,
-            f"{wildcards.sample}/mapping/{wildcards.sample}_{reference}.{suffix}",
-        )
-        for reference in samples_map[wildcards.sample]["references"]
-    ]
 
 
 def format_snpsift_fields(cfg: Mapping[str, Any]) -> str:
@@ -280,9 +170,134 @@ def format_snpsift_fields(cfg: Mapping[str, Any]) -> str:
     return " ".join(f"'{field}'" for field in fields)
 
 
-def amplicon_bed_input(wildcards: Any, samples_map: Mapping[str, Any], res_dir: str) -> str | list[str]:
-    """Return the derived amplicon BED path when a primer BED is configured, else empty list."""
+class WorkflowContext:
+    """Hold parsed sample metadata and provide bound Snakemake input/path helpers."""
 
-    if samples_map[wildcards.sample]["bed"]:
-        return append_res_dir(res_dir, f"{wildcards.sample}/{wildcards.sample}.amplicons.bed")
-    return []
+    def __init__(
+        self,
+        samples_map: Mapping[str, dict[str, Any]],
+        res_dir: str = "results",
+    ) -> None:
+        self.samples_map: dict[str, dict[str, Any]] = dict(samples_map)
+        self.res_dir: str = res_dir
+        self.samples: list[str] = sorted(self.samples_map.keys())
+        self.all_references: list[str] = sorted(
+            {ref for sample in self.samples for ref in self.samples_map[sample]["references"]}
+        )
+        # Check README section "Hashing of references and bed files" for this deduplication key.
+        self.hash_to_files: dict[str, tuple[str, str]] = {
+            self.samples_map[sample]["reference_hash"]: (
+                self.samples_map[sample]["reference_fasta"],
+                self.samples_map[sample]["bed"],
+            )
+            for sample in self.samples
+        }
+
+    @classmethod
+    def from_config(cls, cfg: Mapping[str, Any]) -> WorkflowContext:
+        """Build a WorkflowContext from a Snakemake config dictionary."""
+
+        sample_sheet = cfg.get("sample_sheet")
+        if not sample_sheet:
+            raise ValueError("sample_sheet is required")
+        return cls(
+            samples_map=load_samples_from_sheet(sample_sheet),
+            res_dir=cfg.get("res_dir", "results"),
+        )
+
+    def res_path(self, path_fragment: str) -> str:
+        """Join a path fragment under the workflow result directory."""
+
+        return str(Path(self.res_dir) / path_fragment)
+
+    def has_respro_db(self, sample: str) -> bool:
+        """Return True if a sample has a ResistanceProfiler database configured."""
+
+        return bool(self.samples_map[sample].get("respro_db"))
+
+    def get_masking_input(self, wildcards: Any) -> dict[str, str]:
+        """Resolve FASTA and BED inputs for mask_reference from a reference hash."""
+
+        fasta_fn, bed_fn = self.hash_to_files[wildcards.hash_value]
+        if not bed_fn or not fasta_fn:
+            raise ValueError(
+                f"Reference {fasta_fn} has no BED file, but mask_reference was triggered"
+            )
+        return {"ref": fasta_fn, "bed": bed_fn}
+
+    def get_unmasked_reference_fasta(self, wildcards: Any) -> str:
+        """Resolve the raw FASTA input for copy_reference from a reference hash."""
+
+        fasta_fn, bed_fn = self.hash_to_files[wildcards.hash_value]
+        if bed_fn or not fasta_fn:
+            raise ValueError(
+                f"Reference {wildcards.hash_value} has a BED file, "
+                "but mask_reference was not triggered"
+            )
+        return fasta_fn
+
+    def get_indexed_reference_fasta(self, wildcards: Any) -> str:
+        """Return the staged reference FASTA path for a sample."""
+
+        entry = self.samples_map[wildcards.sample]
+        hash_value = str(entry["reference_hash"])
+        ref_type = "masked" if entry["bed"] else "unmasked"
+        return self.res_path(f"references/{hash_value}/{hash_value}.{ref_type}.fasta")
+
+    def get_indexed_reference_fasta_index(self, wildcards: Any) -> str:
+        """Return the staged reference FASTA index (.fai) path for a sample."""
+
+        return f"{self.get_indexed_reference_fasta(wildcards)}.fai"
+
+    def get_bwa_files(self, wildcards: Any) -> dict[str, str]:
+        """Return all BWA/samtools reference index paths for a sample."""
+
+        ref = self.get_indexed_reference_fasta(wildcards)
+        return {
+            "ref": ref,
+            "ref_fai": f"{ref}.fai",
+            "ref_amb": f"{ref}.amb",
+            "ref_ann": f"{ref}.ann",
+            "ref_bwt": f"{ref}.bwt",
+            "ref_pac": f"{ref}.pac",
+            "ref_sa": f"{ref}.sa",
+        }
+
+    def get_bam_input(self, wildcards: Any) -> str:
+        """Select the primer-trimmed or untrimmed per-reference BAM path for downstream rules."""
+
+        suffix = (
+            "sorted.filtered.trimmed.bam"
+            if self.samples_map[wildcards.sample]["bed"]
+            else "sorted.filtered.bam"
+        )
+        return self.res_path(
+            f"{wildcards.sample}/mapping/{wildcards.sample}_{wildcards.reference}.{suffix}"
+        )
+
+    def get_all_bams_for_sample(self, wildcards: Any) -> list[str]:
+        """Return all per-reference BAM paths (trimmed if BED is set, else untrimmed) for a sample."""
+
+        suffix = (
+            "sorted.filtered.trimmed.bam"
+            if self.samples_map[wildcards.sample]["bed"]
+            else "sorted.filtered.bam"
+        )
+        return [
+            self.res_path(
+                f"{wildcards.sample}/mapping/{wildcards.sample}_{reference}.{suffix}"
+            )
+            for reference in self.samples_map[wildcards.sample]["references"]
+        ]
+
+    def get_respro_db(self, wildcards: Any) -> str:
+        """Return the configured ResistanceProfiler database path for a sample, or an empty string."""
+
+        return self.samples_map[wildcards.sample].get("respro_db") or ""
+
+    def get_amplicon_bed(self, wildcards: Any) -> str | list[str]:
+        """Return the derived amplicon BED path when a primer BED is configured, else empty list."""
+
+        if self.samples_map[wildcards.sample]["bed"]:
+            return self.res_path(f"{wildcards.sample}/{wildcards.sample}.amplicons.bed")
+        return []

@@ -1,16 +1,19 @@
 # Amplicon track conversion, BAMdash visualization, and aggregated run summary report rules.
 
+import json
+import yaml
+
 
 rule primers_to_amplicons:
     """Derive an amplicon interval BED file from paired primer BED entries for BAMdash track visualization."""
     input:
-        bed=lambda wildcards: SAMPLES_MAP[wildcards.sample]["bed"],
+        bed=lambda wildcards: ctx.samples_map[wildcards.sample]["bed"],
         script=workflow.source_path("../scripts/primers_to_amplicons.py"),
     output:
-        bed=temp(_append_res_dir("{sample}/{sample}.amplicons.bed")),
+        bed=temp(ctx.res_path("{sample}/{sample}.amplicons.bed")),
     log:
-        stdout=_append_res_dir("logs/{sample}/primers_to_amplicons.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/primers_to_amplicons.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/primers_to_amplicons.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/primers_to_amplicons.stderr.log"),
     threads: 1
     resources:
         mem_mb=1024,
@@ -26,16 +29,16 @@ rule primers_to_amplicons:
 rule visualize_bam_bamdash:
     """Generate interactive BAMdash coverage visualizations and sidecar statistics for a sample."""
     input:
-        bam=_append_res_dir("{sample}/{sample}.bam"),
-        bai=_append_res_dir("{sample}/{sample}.bam.bai"),
-        vcf=_append_res_dir("{sample}/{sample}.vcf"),
-        amplicon_bed=_amplicon_bed,
+        bam=ctx.res_path("{sample}/{sample}.bam"),
+        bai=ctx.res_path("{sample}/{sample}.bam.bai"),
+        vcf=ctx.res_path("{sample}/{sample}.vcf"),
+        amplicon_bed=ctx.get_amplicon_bed,
     output:
-        bamdash_dir=temp(directory(_append_res_dir("{sample}/.bamdash"))),
-        html=_append_res_dir("{sample}/{sample}_plot.html"),
+        bamdash_dir=temp(directory(ctx.res_path("{sample}/.bamdash"))),
+        html=ctx.res_path("{sample}/{sample}_plot.html"),
     log:
-        stdout=_append_res_dir("logs/{sample}/visualize_bam_bamdash.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/visualize_bam_bamdash.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/visualize_bam_bamdash.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/visualize_bam_bamdash.stderr.log"),
     params:
         prefix=lambda wildcards, output: f"{output.bamdash_dir}/{wildcards.sample}_plot",
         bs=config.get("bamdash_bs", 10),
@@ -44,8 +47,8 @@ rule visualize_bam_bamdash:
         filetype="html svg" if config.get("bamdash_static", True) else "html",
         offline="--offline" if config.get("bamdash_offline", True) else "--no-offline",
         add_track=lambda wildcards: (
-            [SAMPLES_MAP[wildcards.sample]["bed"], _amplicon_bed(wildcards)]
-            if SAMPLES_MAP[wildcards.sample]["bed"]
+            [ctx.samples_map[wildcards.sample]["bed"], ctx.get_amplicon_bed(wildcards)]
+            if ctx.samples_map[wildcards.sample]["bed"]
             else []
         ),
     threads: 1
@@ -66,33 +69,33 @@ rule visualize_bam_bamdash:
 rule create_run_report:
     """Aggregate BAMdash sidecars, variant tables, and optional ResPro links into an HTML run summary report."""
     input:
-        bamdash_dirs=collect(_append_res_dir("{sample}/.bamdash"), sample=SAMPLES),
-        variants=collect(_append_res_dir("{sample}/{sample}_variants.tsv"), sample=SAMPLES),
+        bamdash_dirs=collect(ctx.res_path("{sample}/.bamdash"), sample=ctx.samples),
+        variants=collect(ctx.res_path("{sample}/{sample}_variants.tsv"), sample=ctx.samples),
         respro=[
-            _append_res_dir(f"{sample}/{sample}.respro.html")
-            for sample in SAMPLES
-            if SAMPLES_MAP[sample].get("respro_db")
+            ctx.res_path(f"{sample}/{sample}.respro.html")
+            for sample in ctx.samples
+            if ctx.has_respro_db(sample)
         ],
         sample_sheet=config["sample_sheet"],
     output:
-        html=_append_res_dir("report_summary.html"),
-        bamdash_dirs_txt=temp(_append_res_dir("bamdash_dirs.txt")),
-        references_txt=temp(_append_res_dir("references.txt")),
-        variants_txt=temp(_append_res_dir("variants.txt")),
-        respro_reports_txt=temp(_append_res_dir("respro_reports.txt")),
-        config_yaml=temp(_append_res_dir("report_config.yaml")),
+        html=ctx.res_path("report_summary.html"),
+        bamdash_dirs_txt=temp(ctx.res_path("bamdash_dirs.txt")),
+        references_txt=temp(ctx.res_path("references.txt")),
+        variants_txt=temp(ctx.res_path("variants.txt")),
+        respro_reports_txt=temp(ctx.res_path("respro_reports.txt")),
+        config_yaml=temp(ctx.res_path("report_config.yaml")),
     log:
-        stdout=_append_res_dir("logs/create_run_report.stdout.log"),
-        stderr=_append_res_dir("logs/create_run_report.stderr.log"),
+        stdout=ctx.res_path("logs/create_run_report.stdout.log"),
+        stderr=ctx.res_path("logs/create_run_report.stderr.log"),
     params:
         references=lambda wildcards: json.dumps(
-            {sample: SAMPLES_MAP[sample]["references"] for sample in SAMPLES}
+            {sample: ctx.samples_map[sample]["references"] for sample in ctx.samples}
         ),
         respro_reports=lambda wildcards: json.dumps(
             {
                 sample: f"{sample}/{sample}.respro.html"
-                for sample in SAMPLES
-                if SAMPLES_MAP[sample].get("respro_db")
+                for sample in ctx.samples
+                if ctx.has_respro_db(sample)
             }
         ),
         config_yaml=lambda wildcards: yaml.safe_dump(

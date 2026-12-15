@@ -4,16 +4,16 @@
 rule map_reads:
     """Map QC-trimmed paired reads with BWA MEM, sort, filter by SAM flags/MAPQ, and index."""
     input:
-        unpack(_all_bwa_files),
-        r1=_append_res_dir("{sample}/qc/{sample}_R1.fastq.gz"),
-        r2=_append_res_dir("{sample}/qc/{sample}_R2.fastq.gz"),
+        unpack(ctx.get_bwa_files),
+        r1=ctx.res_path("{sample}/qc/{sample}_R1.fastq.gz"),
+        r2=ctx.res_path("{sample}/qc/{sample}_R2.fastq.gz"),
     output:
-        sorted_bam=temp(_append_res_dir("{sample}/mapping/{sample}.sorted.bam")),
-        filtered_bam=temp(_append_res_dir("{sample}/mapping/{sample}.sorted.filtered.bam")),
-        filtered_bai=temp(_append_res_dir("{sample}/mapping/{sample}.sorted.filtered.bam.bai")),
+        sorted_bam=temp(ctx.res_path("{sample}/mapping/{sample}.sorted.bam")),
+        filtered_bam=temp(ctx.res_path("{sample}/mapping/{sample}.sorted.filtered.bam")),
+        filtered_bai=temp(ctx.res_path("{sample}/mapping/{sample}.sorted.filtered.bam.bai")),
     log:
-        stdout=_append_res_dir("logs/{sample}/map_reads.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/map_reads.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/map_reads.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/map_reads.stderr.log"),
     params:
         extra=config.get("bwa_mem_extra", ""),
         T=config.get("bwa_T", 30),
@@ -38,14 +38,14 @@ rule map_reads:
 rule split_bam_by_reference:
     """Extract and index alignments belonging to a single reference contig."""
     input:
-        filtered_bam=_append_res_dir("{sample}/mapping/{sample}.sorted.filtered.bam"),
-        filtered_bai=_append_res_dir("{sample}/mapping/{sample}.sorted.filtered.bam.bai"),
+        filtered_bam=ctx.res_path("{sample}/mapping/{sample}.sorted.filtered.bam"),
+        filtered_bai=ctx.res_path("{sample}/mapping/{sample}.sorted.filtered.bam.bai"),
     output:
-        bam=temp(_append_res_dir("{sample}/mapping/{sample}_{reference}.sorted.filtered.bam")),
-        bai=temp(_append_res_dir("{sample}/mapping/{sample}_{reference}.sorted.filtered.bam.bai")),
+        bam=temp(ctx.res_path("{sample}/mapping/{sample}_{reference}.sorted.filtered.bam")),
+        bai=temp(ctx.res_path("{sample}/mapping/{sample}_{reference}.sorted.filtered.bam.bai")),
     log:
-        stdout=_append_res_dir("logs/{sample}/split_bam_{reference}.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/split_bam_{reference}.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/split_bam_{reference}.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/split_bam_{reference}.stderr.log"),
     threads: 1
     resources:
         mem_mb=2048,
@@ -61,17 +61,17 @@ rule split_bam_by_reference:
 rule trim_bam:
     """Soft-clip amplicon primer sequences from a per-reference BAM using iVar trim, then sort and index."""
     input:
-        split_bam=_append_res_dir("{sample}/mapping/{sample}_{reference}.sorted.filtered.bam"),
+        split_bam=ctx.res_path("{sample}/mapping/{sample}_{reference}.sorted.filtered.bam"),
     output:
-        temp_bam=temp(_append_res_dir("{sample}/mapping/{sample}_{reference}.temp.bam")),
-        bam_trimmed=temp(_append_res_dir("{sample}/mapping/{sample}_{reference}.sorted.filtered.trimmed.bam")),
-        bai_trimmed=temp(_append_res_dir("{sample}/mapping/{sample}_{reference}.sorted.filtered.trimmed.bam.bai")),
+        temp_bam=temp(ctx.res_path("{sample}/mapping/{sample}_{reference}.temp.bam")),
+        bam_trimmed=temp(ctx.res_path("{sample}/mapping/{sample}_{reference}.sorted.filtered.trimmed.bam")),
+        bai_trimmed=temp(ctx.res_path("{sample}/mapping/{sample}_{reference}.sorted.filtered.trimmed.bam.bai")),
     log:
-        stdout=_append_res_dir("logs/{sample}/trim_bam_{reference}.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/trim_bam_{reference}.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/trim_bam_{reference}.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/trim_bam_{reference}.stderr.log"),
     params:
-        bed_fn=lambda wildcards: SAMPLES_MAP[wildcards.sample]["bed"],
-        prefix=lambda wildcards: _append_res_dir(
+        bed_fn=lambda wildcards: ctx.samples_map[wildcards.sample]["bed"],
+        prefix=lambda wildcards: ctx.res_path(
             f"{wildcards.sample}/mapping/{wildcards.sample}_{wildcards.reference}.temp.bam"
         ),
         min_len_after_trimming=config["ivar_min_length_after_trimming"],

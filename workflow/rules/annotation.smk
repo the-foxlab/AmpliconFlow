@@ -4,16 +4,16 @@
 rule profile_with_respro:
     """Profile called variants against an optional ResistanceProfiler database for antiviral resistance phenotyping."""
     input:
-        bam=_append_res_dir("{sample}/{sample}.bam"),
-        bai=_append_res_dir("{sample}/{sample}.bam.bai"),
-        ref=_get_indexed_reference_fasta,
-        vcf=_append_res_dir("{sample}/{sample}.vcf"),
-        respro_db=_respro_db_file,
+        bam=ctx.res_path("{sample}/{sample}.bam"),
+        bai=ctx.res_path("{sample}/{sample}.bam.bai"),
+        ref=ctx.get_indexed_reference_fasta,
+        vcf=ctx.res_path("{sample}/{sample}.vcf"),
+        respro_db=ctx.get_respro_db,
     output:
-        html=_append_res_dir("{sample}/{sample}.respro.html"),
+        html=ctx.res_path("{sample}/{sample}.respro.html"),
     log:
-        stdout=_append_res_dir("logs/{sample}/profile_with_respro.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/profile_with_respro.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/profile_with_respro.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/profile_with_respro.stderr.log"),
     params:
         depth=config.get("respro_min_depth", 10),
         af=config.get("respro_min_af", 0.01),

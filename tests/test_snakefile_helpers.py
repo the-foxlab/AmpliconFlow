@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+from types import SimpleNamespace
 
 import pytest
 
 from workflow.scripts.snakefile_helpers import (
+    WorkflowContext,
     build_wildcard_regex,
     hashfile,
     load_samples_from_sheet,
@@ -133,4 +135,73 @@ class TestBuildWildcardRegex:
         assert match is not None
         assert match.group("sample") == "sample_1_trimmed"
         assert re.fullmatch(pattern, "NC_001806X2") is None
+
+
+class TestWorkflowContext:
+    """Verify WorkflowContext derives workflow state and resolves trimmed vs untrimmed paths."""
+
+    def test_resolves_paths_for_trimmed_and_untrimmed_samples(
+        self,
+        tmp_path: Path,
+        make_sample_fixtures,
+    ) -> None:
+        # Arrange
+        files = make_sample_fixtures()
+        sheet = tmp_path / "mixed_samples.csv"
+        sheet.write_text(
+            "sample,reference_fasta,respro_db,bed,r1,r2\n"
+            f"s_trimmed,{files['fasta']},{files['respro_db']},{files['bed']},{files['r1']},{files['r2']}\n"
+            f"s_untrimmed,{files['fasta']},,,{files['r1']},{files['r2']}\n",
+            encoding="utf-8",
+        )
+        ctx = WorkflowContext.from_config({"sample_sheet": str(sheet), "res_dir": "out"})
+        trimmed_hash = ctx.samples_map["s_trimmed"]["reference_hash"]
+        untrimmed_hash = ctx.samples_map["s_untrimmed"]["reference_hash"]
+
+        # Act & Assert
+        assert ctx.samples == ["s_trimmed", "s_untrimmed"]
+        assert ctx.all_references == ["ref_a", "ref_b"]
+        assert ctx.res_path("report_summary.html") == "out/report_summary.html"
+        assert ctx.has_respro_db("s_trimmed") is True
+        assert ctx.has_respro_db("s_untrimmed") is False
+
+        assert ctx.get_masking_input(SimpleNamespace(hash_value=trimmed_hash)) == {
+            "ref": str(files["fasta"]),
+            "bed": str(files["bed"]),
+        }
+        assert (
+            ctx.get_unmasked_reference_fasta(SimpleNamespace(hash_value=untrimmed_hash))
+            == str(files["fasta"])
+        )
+        with pytest.raises(ValueError, match="no BED file"):
+            ctx.get_masking_input(SimpleNamespace(hash_value=untrimmed_hash))
+        with pytest.raises(ValueError, match="has a BED file"):
+            ctx.get_unmasked_reference_fasta(SimpleNamespace(hash_value=trimmed_hash))
+
+        wc_trimmed = SimpleNamespace(sample="s_trimmed", reference="ref_a")
+        wc_untrimmed = SimpleNamespace(sample="s_untrimmed", reference="ref_b")
+        assert ctx.get_bam_input(wc_trimmed) == "out/s_trimmed/mapping/s_trimmed_ref_a.sorted.filtered.trimmed.bam"
+        assert ctx.get_bam_input(wc_untrimmed) == "out/s_untrimmed/mapping/s_untrimmed_ref_b.sorted.filtered.bam"
+        assert ctx.get_all_bams_for_sample(wc_untrimmed) == [
+            "out/s_untrimmed/mapping/s_untrimmed_ref_a.sorted.filtered.bam",
+            "out/s_untrimmed/mapping/s_untrimmed_ref_b.sorted.filtered.bam",
+        ]
+        assert ctx.get_amplicon_bed(wc_trimmed) == "out/s_trimmed/s_trimmed.amplicons.bed"
+        assert ctx.get_amplicon_bed(wc_untrimmed) == []
+        assert ctx.get_respro_db(wc_trimmed) == str(files["respro_db"])
+        assert ctx.get_respro_db(wc_untrimmed) == ""
+        assert ctx.get_indexed_reference_fasta(wc_trimmed).endswith(f"{trimmed_hash}.masked.fasta")
+        assert ctx.get_indexed_reference_fasta_index(wc_untrimmed).endswith(f"{untrimmed_hash}.unmasked.fasta.fai")
+        bwa_files = ctx.get_bwa_files(wc_trimmed)
+        assert set(bwa_files.keys()) == {
+            "ref",
+            "ref_fai",
+            "ref_amb",
+            "ref_ann",
+            "ref_bwt",
+            "ref_pac",
+            "ref_sa",
+        }
+        assert bwa_files["ref"] == f"out/references/{trimmed_hash}/{trimmed_hash}.masked.fasta"
+        assert bwa_files["ref_bwt"] == f"{bwa_files['ref']}.bwt"
 

@@ -4,19 +4,19 @@
 rule create_consensus:
     """Generate a per-reference consensus FASTA using samtools mpileup piped into iVar consensus."""
     input:
-        bam=get_bam_input,
+        bam=ctx.get_bam_input,
     output:
-        fasta=temp(_append_res_dir("{sample}/consensus/{sample}_{reference}_consensus.fa")),
-        qual=temp(_append_res_dir("{sample}/consensus/{sample}_{reference}_consensus.qual.txt")),
+        fasta=temp(ctx.res_path("{sample}/consensus/{sample}_{reference}_consensus.fa")),
+        qual=temp(ctx.res_path("{sample}/consensus/{sample}_{reference}_consensus.qual.txt")),
     log:
-        stdout=_append_res_dir("logs/{sample}/create_consensus_{reference}.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/create_consensus_{reference}.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/create_consensus_{reference}.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/create_consensus_{reference}.stderr.log"),
     params:
         min_quality=config.get("cons_ivar_min_variant_quality", 30),
         min_freq=config.get("cons_ivar_min_consensus_frequency", 0.75),
         min_insertion_freq=config.get("cons_ivar_min_insertion_frequency", 0.75),
         min_depth=config.get("cons_ivar_min_depth", 20),
-        prefix=lambda wildcards: _append_res_dir(
+        prefix=lambda wildcards: ctx.res_path(
             f"{wildcards.sample}/consensus/{wildcards.sample}_{wildcards.reference}_consensus"
         ),
         mpileup_A="-A" if config.get("cons_mpileup_A", True) else "",
@@ -40,19 +40,19 @@ rule create_consensus:
 rule merge_aln_and_cons_together:
     """Merge per-reference BAMs and concatenate per-reference consensus FASTAs into final per-sample outputs."""
     input:
-        bam=get_all_bams_per_sample,
-        bai=lambda wildcards: [f"{bam}.bai" for bam in get_all_bams_per_sample(wildcards)],
+        bam=ctx.get_all_bams_for_sample,
+        bai=lambda wildcards: [f"{bam}.bai" for bam in ctx.get_all_bams_for_sample(wildcards)],
         fastas=lambda wildcards: [
-            _append_res_dir(f"{wildcards.sample}/consensus/{wildcards.sample}_{reference}_consensus.fa")
-            for reference in SAMPLES_MAP[wildcards.sample]["references"]
+            ctx.res_path(f"{wildcards.sample}/consensus/{wildcards.sample}_{reference}_consensus.fa")
+            for reference in ctx.samples_map[wildcards.sample]["references"]
         ],
     output:
-        merged_bam=_append_res_dir("{sample}/{sample}.bam"),
-        merged_bai=_append_res_dir("{sample}/{sample}.bam.bai"),
-        merged_fasta=_append_res_dir("{sample}/{sample}.consensus.fasta"),
+        merged_bam=ctx.res_path("{sample}/{sample}.bam"),
+        merged_bai=ctx.res_path("{sample}/{sample}.bam.bai"),
+        merged_fasta=ctx.res_path("{sample}/{sample}.consensus.fasta"),
     log:
-        stdout=_append_res_dir("logs/{sample}/merge_aln_and_cons_together.stdout.log"),
-        stderr=_append_res_dir("logs/{sample}/merge_aln_and_cons_together.stderr.log"),
+        stdout=ctx.res_path("logs/{sample}/merge_aln_and_cons_together.stdout.log"),
+        stderr=ctx.res_path("logs/{sample}/merge_aln_and_cons_together.stderr.log"),
     threads: 1
     resources:
         mem_mb=2048,
