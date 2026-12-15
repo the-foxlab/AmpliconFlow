@@ -4,7 +4,7 @@ AmpliconFlow uses a pytest suite organized into unit, workflow, and integration 
 
 | Suite | Directory | Scope | Requirements |
 |---|---|---|---|
-| **Unit** | `tests/unit/` | Python scripts and workflow helpers (`mask_refs.py`, `primers_to_amplicons.py`, `report_summary.py`, `snakefile_helpers.py`) | Python 3.11–3.14 + `requirements_pytest.txt` (no bioinformatics conda envs) |
+| **Unit** | `tests/unit/` | Python scripts and workflow helpers (`mask_refs.py`, `primers_to_amplicons.py`, `report_summary.py`, `snakefile_helpers.py`) | Python 3.11 + `requirements_pytest.txt` (no bioinformatics conda envs) |
 | **Workflow** | `tests/workflow/` | Snakemake `--dry-run` DAG rule sets, multi-reference fan-out, reference deduplication, JSON Schema config validation, and `snakemake --lint` | Snakemake 9 base env (`workflow/envs/base.yaml`) + `pytest` |
 | **Integration** | `tests/integration/` | End-to-end `snakemake --use-conda` smoke test on the scrubbed HSV-1 dataset (`sample_trimmed` + `sample_untrimmed`) with semantic output assertions | Snakemake 9 base env + `pytest` + `conda` (reuses `--conda-prefix`) |
 
@@ -37,7 +37,7 @@ pytest -m integration --conda-prefix .snakemake/conda --respro-db /path/to/herpe
 
 ### Pytest CLI Options
 
-Registered via `tests/cli_options.py` (preloaded in `pyproject.toml`) and exposed as fixtures in `tests/conftest.py`:
+Registered via `tests/cli_options.py` (preloaded in `pyproject.toml`):
 
 - `--conda-prefix <dir>`: Reusable conda environment cache directory forwarded to `snakemake --conda-prefix` during integration runs (default: `<repo>/.snakemake/conda`).
 - `--respro-db <path>`: Optional path to an existing ResistanceProfiler `.db` file. When omitted, the integration smoke test builds a fresh HerpesDRG database into a temporary directory on the fly via `respro databases --download herpesdrg --no-additional-info -o <tmp_db>` inside the `workflow/envs/respro.yaml` conda environment (no `.db` binary is committed to git).
@@ -54,8 +54,8 @@ See [`fixtures/README.md`](fixtures/README.md) for details on the host-scrubbed,
 
 | Job | Scope | Trigger Conditions | Conda / Cache Behavior |
 |---|---|---|---|
-| `unit-tests` | Unit (`tests/unit/`) | Every `pull_request` to `main`, `push` to `main`, `workflow_dispatch` | Python 3.11–3.14 matrix with `pip install -r requirements_pytest.txt` |
-| `workflow-tests` | Workflow (`tests/workflow/`) | Every `pull_request` to `main`, `push` to `main`, `workflow_dispatch` | `setup-micromamba` from `workflow/envs/base.yaml` + `pytest` |
+| `unit-tests` | Unit (`tests/unit/`) | Every `pull_request` to `main`, `push` to `main`, `workflow_dispatch` | Python 3.11 with `pip install -r requirements_pytest.txt` |
+| `workflow-tests` | Workflow (`tests/workflow/`) | Every `pull_request` to `main`, `push` to `main`, `workflow_dispatch` | `setup-miniconda` from `workflow/envs/base.yaml` + `pytest` |
 | `integration-tests` | Integration (`tests/integration/`) | `workflow_dispatch`, `push` to `main`, and PRs labeled `run-integration` (never blocks normal PRs) | `setup-miniconda` from `workflow/envs/base.yaml` + `actions/cache` on `${{ github.workspace }}/.snakemake/conda` keyed on `hashFiles('workflow/envs/*.yaml')` |
 
 ---
@@ -68,11 +68,11 @@ When adding a new Python script, configuration parameter, or Snakemake rule:
    - Add or extend a focused unit test module under `tests/unit/test_<script>.py`.
    - Test valid inputs, boundary values, malformed input rejection, and deterministic output without requiring bioinformatics tool conda environments.
 2. **New or modified config key (`config/config.yaml` + `workflow/schemas/config.schema.yaml`):**
-   - Add schema boundary/type/enum rejection cases to `tests/workflow/test_config_schema.py`.
-   - Verify CLI/config override propagation via `snakemake --dry-run -p` in `tests/workflow/test_dag.py`.
+   - Keep `config/config.yaml` and `workflow/schemas/config.schema.yaml` in sync (`tests/workflow/test_workflow.py` verifies Snakemake schema wiring end-to-end; avoid duplicating `jsonschema` boundary matrices per field).
+   - Verify CLI/config override propagation via `snakemake --dry-run -p` in `tests/workflow/test_workflow.py`.
 3. **New or modified Snakemake rule (`workflow/rules/*.smk` + `workflow/Snakefile`):**
-   - Verify rule scheduling across relevant sample-sheet and config branches (trimmed vs untrimmed, optional columns, toggles) in `tests/workflow/test_dag.py`.
-   - Confirm `snakemake --lint` still exits 0 via `tests/workflow/test_config_schema.py`.
+   - Verify rule scheduling across relevant sample-sheet and config branches (trimmed vs untrimmed, optional columns, toggles) in `tests/workflow/test_workflow.py`.
+   - Confirm `snakemake --lint` still exits 0 via `tests/workflow/test_workflow.py`.
    - Add presence and **semantic content assertions** (never brittle byte-diffs or raw file hashes) for the new output artifact in `tests/integration/test_pipeline_smoke.py`.
 4. **Before opening a PR:**
    - Run `pytest -m "not integration" -v` locally.

@@ -13,11 +13,11 @@ from pathlib import Path
 import pytest
 from Bio import SeqIO
 
-from tests.conftest import REPO_ROOT
-
 pytestmark = pytest.mark.integration
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 SNAKEFILE_PATH = REPO_ROOT / "workflow" / "Snakefile"
+VIRAL_FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "viral"
 EXPECTED_CONTIGS = ("HSV_1_UL23", "HSV_1_UL30")
 EXPECTED_TSV_HEADER = ["CHROM", "POS", "REF", "ALT", "FILTER", "DP", "AF"]
 SAMPLES = ("sample_trimmed", "sample_untrimmed")
@@ -60,16 +60,12 @@ def _run_checked(cmd: list[str], cwd: Path, label: str) -> subprocess.CompletedP
     return proc
 
 
-def _write_smoke_sample_sheet(
-    sheet_path: Path,
-    viral_fixture_dir: Path,
-    respro_db: Path,
-) -> None:
+def _write_smoke_sample_sheet(sheet_path: Path, respro_db: Path) -> None:
     """Write the 2-sample HSV-1 smoke sheet (trimmed+respro and untrimmed without respro)."""
-    fasta = viral_fixture_dir / "HSV_1_UL23_UL30.fasta"
-    bed = viral_fixture_dir / "HSV_1_UL23_UL30.bed"
-    r1 = viral_fixture_dir / "hsv1_test_R1.fastq.gz"
-    r2 = viral_fixture_dir / "hsv1_test_R2.fastq.gz"
+    fasta = VIRAL_FIXTURE_DIR / "HSV_1_UL23_UL30.fasta"
+    bed = VIRAL_FIXTURE_DIR / "HSV_1_UL23_UL30.bed"
+    r1 = VIRAL_FIXTURE_DIR / "hsv1_test_R1.fastq.gz"
+    r2 = VIRAL_FIXTURE_DIR / "hsv1_test_R2.fastq.gz"
 
     sheet_path.write_text(
         "sample,reference_fasta,respro_db,bed,r1,r2\n"
@@ -83,7 +79,6 @@ def _prepare_respro_db(
     work_dir: Path,
     snakemake_bin: str,
     conda_prefix: Path,
-    viral_fixture_dir: Path,
     respro_db_option: Path | None,
 ) -> Path:
     """Return user-supplied ResPro DB or build HerpesDRG on the fly inside the respro conda env."""
@@ -98,7 +93,7 @@ def _prepare_respro_db(
         placeholder_db = work_dir / "placeholder.db"
         placeholder_db.write_bytes(b"")
         bootstrap_sheet = work_dir / "bootstrap_samples.csv"
-        _write_smoke_sample_sheet(bootstrap_sheet, viral_fixture_dir, placeholder_db)
+        _write_smoke_sample_sheet(bootstrap_sheet, placeholder_db)
         _run_checked(
             [
                 snakemake_bin,
@@ -187,15 +182,21 @@ def _parse_info_map(info_field: str) -> dict[str, str]:
 
 @pytest.fixture(scope="module")
 def pipeline_run(
+    request: pytest.FixtureRequest,
     tmp_path_factory: pytest.TempPathFactory,
-    viral_fixture_dir: Path,
-    conda_prefix: Path,
-    respro_db_option: Path | None,
 ) -> PipelineRunResult:
     """Execute the complete AmpliconFlow pipeline once on the scrubbed HSV-1 fixture."""
     snakemake_bin = shutil.which("snakemake")
     if snakemake_bin is None:
         pytest.fail("snakemake executable not found on PATH; activate workflow/envs/base.yaml")
+
+    conda_prefix = Path(request.config.getoption("--conda-prefix")).expanduser().resolve()
+    raw_respro_db = request.config.getoption("--respro-db")
+    respro_db_option: Path | None = None
+    if raw_respro_db is not None:
+        respro_db_option = Path(raw_respro_db).expanduser().resolve()
+        if not respro_db_option.is_file():
+            raise pytest.UsageError(f"--respro-db path does not exist: {respro_db_option}")
 
     work_dir = tmp_path_factory.mktemp("ampliconflow_smoke")
     results_dir = work_dir / "results"
@@ -205,12 +206,11 @@ def pipeline_run(
         work_dir=work_dir,
         snakemake_bin=snakemake_bin,
         conda_prefix=conda_prefix,
-        viral_fixture_dir=viral_fixture_dir,
         respro_db_option=respro_db_option,
     )
 
     sample_sheet = work_dir / "smoke_samples.csv"
-    _write_smoke_sample_sheet(sample_sheet, viral_fixture_dir, respro_db)
+    _write_smoke_sample_sheet(sample_sheet, respro_db)
 
     cores = str(min(os.cpu_count() or 2, 4))
     _run_checked(
@@ -236,7 +236,7 @@ def pipeline_run(
     samtools_bin = aln_env / "bin" / "samtools"
     assert samtools_bin.is_file(), f"Missing samtools binary in {aln_env}"
 
-    ref_fasta = viral_fixture_dir / "HSV_1_UL23_UL30.fasta"
+    ref_fasta = VIRAL_FIXTURE_DIR / "HSV_1_UL23_UL30.fasta"
     reference_lengths = {rec.id: len(rec.seq) for rec in SeqIO.parse(str(ref_fasta), "fasta")}
     assert set(reference_lengths.keys()) == set(EXPECTED_CONTIGS)
 
