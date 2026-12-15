@@ -1,0 +1,95 @@
+# Main Snakemake entrypoint for the CVG Amplicon Flow viral NGS pipeline.
+
+configfile: "config/config.yaml"
+
+from functools import partial
+import json
+from pathlib import Path
+import sys
+import yaml
+
+sys.path.insert(0, str(Path(workflow.basedir) / "scripts"))
+
+from snakefile_helpers import (
+    all_bams_for_sample,
+    all_bwa_files,
+    amplicon_bed_input,
+    append_res_dir,
+    bam_input_for_reference,
+    build_wildcard_regex,
+    format_snpsift_fields,
+    indexed_reference_fasta,
+    indexed_reference_fasta_index,
+    load_samples,
+    masking_input,
+    respro_db_file,
+    unmasked_reference_fasta,
+)
+
+
+RES_DIR = config.get("res_dir", "results")
+SAMPLES_MAP = load_samples(config)
+SAMPLES = sorted(SAMPLES_MAP.keys())
+ALL_REFERENCES = sorted(
+    {ref for sample in SAMPLES for ref in SAMPLES_MAP[sample]["references"]}
+)
+# Check README section "Hashing of references and bed files" for this deduplication key.
+HASH_to_files = {
+    SAMPLES_MAP[sample]["reference_hash"]: [
+        SAMPLES_MAP[sample].get("reference_fasta"),
+        SAMPLES_MAP[sample].get("bed"),
+    ]
+    for sample in SAMPLES
+}
+
+_append_res_dir = partial(append_res_dir, RES_DIR)
+_all_bwa_files = partial(all_bwa_files, samples_map=SAMPLES_MAP, res_dir=RES_DIR)
+_respro_db_file = partial(respro_db_file, samples_map=SAMPLES_MAP)
+_get_indexed_reference_fasta = partial(
+    indexed_reference_fasta, samples_map=SAMPLES_MAP, res_dir=RES_DIR
+)
+_get_indexed_reference_fasta_index = partial(
+    indexed_reference_fasta_index, samples_map=SAMPLES_MAP, res_dir=RES_DIR
+)
+_get_masking_input = partial(masking_input, hash_to_files=HASH_to_files)
+_get_reference_fasta = partial(unmasked_reference_fasta, hash_to_files=HASH_to_files)
+get_bam_input = partial(bam_input_for_reference, samples_map=SAMPLES_MAP, res_dir=RES_DIR)
+get_all_bams_per_sample = partial(
+    all_bams_for_sample, samples_map=SAMPLES_MAP, res_dir=RES_DIR
+)
+_snpsift_fields = partial(format_snpsift_fields, config)
+_amplicon_bed = partial(amplicon_bed_input, samples_map=SAMPLES_MAP, res_dir=RES_DIR)
+
+
+# restrcit wildcards to only valid values, otherwise Snakemake will try 
+# to match any string and fail with a cryptic error message
+wildcard_constraints:
+    sample=build_wildcard_regex(SAMPLES),
+    reference=build_wildcard_regex(ALL_REFERENCES),
+    ref_type="masked|unmasked",
+    hash_value="[0-9a-f]{64}",
+
+
+rule all:
+    """Request final per-sample BAMs, consensus FASTAs, VCFs, TSVs, plots, optional ResPro reports, and the aggregated run summary."""
+    input:
+        [_append_res_dir(f"{sample}/{sample}_plot.html") for sample in SAMPLES],
+        [_append_res_dir(f"{sample}/{sample}.bam") for sample in SAMPLES],
+        [_append_res_dir(f"{sample}/{sample}.consensus.fasta") for sample in SAMPLES],
+        [_append_res_dir(f"{sample}/{sample}.vcf") for sample in SAMPLES],
+        [
+            _append_res_dir(f"{sample}/{sample}.respro.html")
+            for sample in SAMPLES
+            if SAMPLES_MAP[sample].get("respro_db")
+        ],
+        [_append_res_dir(f"{sample}/{sample}_variants.tsv") for sample in SAMPLES],
+        _append_res_dir("report_summary.html"),
+
+
+include: "rules/reference.smk"
+include: "rules/qc.smk"
+include: "rules/mapping.smk"
+include: "rules/consensus.smk"
+include: "rules/variants.smk"
+include: "rules/annotation.smk"
+include: "rules/reporting.smk"

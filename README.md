@@ -1,8 +1,8 @@
-# CVG Amplicon Flow 
+# CVG Amplicon Flow
 
-> **Note:**  This repository is under active developemnt.
+> **Note:** This repository is under active development.
 
-This project provides a [Snakemake](https://snakemake.readthedocs.io/) port of a Galaxy workflow previously developed and used by the **Clinical Virus Genomics** research group at the **Institute of Virology, Freiburg**.
+This project provides a [Snakemake](https://snakemake.readthedocs.io/) 9 workflow ported from a Galaxy pipeline previously developed and used by the **Clinical Virus Genomics** research group at the **Institute of Virology, Freiburg**.
 
 The primary goal is to offer a simple, automated pipeline for generating **consensus genomes** and **variant call files (VCF)** from amplicon-based viral NGS data.
 
@@ -10,37 +10,64 @@ The primary goal is to offer a simple, automated pipeline for generating **conse
 
 * **Inputs:** A sample sheet containing paths to raw NGS sequencing data and reference files for read mapping.
 * **Outputs:**
-  * Read alignments (`.bam`)
-  * Consensus genomes (`.fasta`)
-  * Called variants (`.vcf`)
-  * Interactive alignment visualizations via [BAMdash](https://github.com/jonas-fuchs/BAMdash).
-  * An aggregate HTML report with sample/reference coverage, variants and amplicon recovery.
-  * Resistance genotyping with ResistanceProfiler
+  * Read alignments (`.bam` and `.bam.bai`)
+  * Consensus genomes (`.consensus.fasta`)
+  * Called variants (`.vcf` and `_variants.tsv`)
+  * Interactive alignment visualizations via [BAMdash](https://github.com/jonas-fuchs/BAMdash) (`_plot.html`)
+  * An aggregate HTML report with sample/reference coverage, variants, and amplicon recovery (`report_summary.html`)
+  * Optional resistance genotyping with ResistanceProfiler (`.respro.html`)
+
+## Workflow layout
+
+The repository follows the standard Snakemake 9 directory structure:
+
+```text
+config/
+  config.yaml                 # Workflow parameters and sample sheet path
+workflow/
+  Snakefile                   # Entrypoint, helper bindings, wildcard constraints, rule all, includes
+  rules/
+    reference.smk             # Reference masking, staging, and indexing
+    qc.smk                    # Read QC and adapter/quality trimming
+    mapping.smk               # Read mapping, per-reference BAM splitting, primer trimming
+    consensus.smk             # Consensus calling and per-sample BAM/FASTA merging
+    variants.smk              # Variant calling, VCF conversion, filtering, normalization, TSV export
+    annotation.smk            # Optional ResistanceProfiler phenotyping
+    reporting.smk             # Amplicon BED conversion, BAMdash visualization, run summary report
+  scripts/                    # Pipeline helper and CLI scripts (+ Jinja2 report templates)
+  envs/                       # Per-rule Conda environment definitions (conda-forge/bioconda/nodefaults)
+tests/                        # Unit tests for pipeline scripts
+```
 
 ## Current pipeline behavior
 
-The active workflow performs these steps (from preprocessing through variant analysis to final BAMDash report generation):
+The active workflow performs these steps (from preprocessing through variant analysis to final report generation):
 
-| Step | Rule | Main tools |
-|---|---|---|
-| Parse sample sheet, FASTA headers, optional BED targets | Python helpers in `Snakefile` | pandas, Biopython |
-| Create masked reference if BED is present | `mask_reference` | custom `scripts/mask_refs.py` |
-| Copy unmasked reference if no BED is present | `copy_reference` | coreutils |
-| Build BWA/SAMtools indices | `prepare_reference` | bwa, samtools |
-| QC + adapter/quality trimming | `qc_trim` | fastp |
-| Map reads and create filtered BAM | `map_reads` | bwa mem, samtools |
-| Split BAM by reference ID | `split_bam_by_reference` | samtools |
-| Primer trimming on split BAM (only when BED is provided) | `trim_bam` | ivar |
-| Build consensus sequence per reference | `create_consensus` | samtools, ivar |
-| Call variants per reference | `call_variants_ivar` | samtools, ivar |
-| Convert iVar TSV to VCF | `transform_ivar_to_vcf` | `external_scripts/ivar_variants_to_vcf.py` |
-| Filter variants | `filter_variants_lofreq` | lofreq |
-| Normalize variants | `bcftools_normalize_variants` | bcftools, bgzip |
-| Generate BAM visualization HTML | `visualize_bam_bamdash` | bamdash |
-| Genotype results for antiviral resistance | `profile_with_respro` | respro |
+| Step | Rule | Module | Main tools / scripts |
+|---|---|---|---|
+| Parse sample sheet, FASTA headers, optional BED targets | Helpers loaded in `workflow/Snakefile` | `workflow/scripts/snakefile_helpers.py` | Python stdlib, Biopython |
+| Create masked reference if BED is present | `mask_reference` | `workflow/rules/reference.smk` | `workflow/scripts/mask_refs.py` |
+| Copy unmasked reference if no BED is present | `copy_reference` | `workflow/rules/reference.smk` | coreutils |
+| Build BWA/SAMtools indices | `prepare_reference` | `workflow/rules/reference.smk` | bwa, samtools |
+| QC + adapter/quality trimming | `qc_trim` | `workflow/rules/qc.smk` | fastp |
+| Map reads and create filtered BAM | `map_reads` | `workflow/rules/mapping.smk` | bwa mem, samtools |
+| Split BAM by reference ID | `split_bam_by_reference` | `workflow/rules/mapping.smk` | samtools |
+| Primer trimming on split BAM (only when BED is provided) | `trim_bam` | `workflow/rules/mapping.smk` | ivar, samtools |
+| Build consensus sequence per reference | `create_consensus` | `workflow/rules/consensus.smk` | samtools, ivar |
+| Merge per-reference BAMs and consensus FASTAs | `merge_aln_and_cons_together` | `workflow/rules/consensus.smk` | samtools |
+| Call variants per reference | `call_variants_ivar` | `workflow/rules/variants.smk` | samtools, ivar |
+| Convert iVar TSV to VCF | `transform_ivar_to_vcf` | `workflow/rules/variants.smk` | `workflow/scripts/ivar_variants_to_vcf.py` |
+| Filter variants | `filter_variants_lofreq` | `workflow/rules/variants.smk` | lofreq |
+| Normalize variants | `bcftools_normalize_variants` | `workflow/rules/variants.smk` | bcftools, bgzip |
+| Merge per-reference VCFs | `merge_vcfs_together` | `workflow/rules/variants.smk` | bcftools |
+| Extract tabular variant fields | `snpsift_extract_fields` | `workflow/rules/variants.smk` | SnpSift |
+| Genotype results for antiviral resistance (optional) | `profile_with_respro` | `workflow/rules/annotation.smk` | respro |
+| Derive amplicon BED from primer pairs (optional) | `primers_to_amplicons` | `workflow/rules/reporting.smk` | `workflow/scripts/primers_to_amplicons.py` |
+| Generate BAM visualization HTML | `visualize_bam_bamdash` | `workflow/rules/reporting.smk` | bamdash |
+| Aggregate run summary HTML report | `create_run_report` | `workflow/rules/reporting.smk` | `workflow/scripts/report_summary.py` |
 
 
-## Sample sheet 
+## Sample sheet
 
 Required columns:
 
@@ -51,12 +78,12 @@ Required columns:
 | `r1` | Path to read 1 FASTQ(.gz) |
 | `r2` | Path to read 2 FASTQ(.gz) |
 
-Optional column:
+Optional columns:
 
 | Column | Meaning |
 |---|---|
 | `bed` | Primer BED file; enables masking + `trim_bam` branch |
-| `respro_db` | ResistanceProfiler database that should be used for a resistance phenotyping result |
+| `respro_db` | ResistanceProfiler database used for antiviral resistance phenotyping |
 
 Validation performed by the workflow:
 
@@ -65,7 +92,7 @@ Validation performed by the workflow:
 3. If BED is present, BED reference names must be a subset of FASTA IDs
 4. Effective references per sample are BED reference names (if BED exists) or FASTA record IDs
 
-Example format (dummy paths):
+See `example_sample_sheet.csv` for a template. Example format (dummy paths):
 
 | sample | reference_fasta | respro_db | bed | r1 | r2 |
 |---|---|---|---|---|---|
@@ -74,49 +101,68 @@ Example format (dummy paths):
 
 ## Output layout
 
-All outputs are written under `res_dir` from `config.yaml`.
+All workflow outputs and rule logs are written under `res_dir` from `config/config.yaml`:
 
-```
+```text
 <res_dir>/
   report_summary.html
+  logs/
+    copy_reference/
+    mask_reference/
+    prepare_reference/
+    create_run_report.{stdout,stderr}.log
+    <sample>/
+      *.{stdout,stderr}.log
   references/
     <reference_hash>/
       <reference_hash>.masked.fasta or <reference_hash>.unmasked.fasta
       *.fai *.amb *.ann *.bwt *.pac *.sa
   <sample>/
-    qc/
-    mapping/
-    consensus/
-    variants/
-    visualization/
+    <sample>.bam
+    <sample>.bam.bai
+    <sample>.consensus.fasta
+    <sample>.vcf
+    <sample>_variants.tsv
+    <sample>_plot.html
+    <sample>.fastp.html
+    <sample>.respro.html        # when respro_db is configured
+    qc/                         # temporary intermediates
+    mapping/                    # temporary intermediates
+    consensus/                  # temporary intermediates
+    variants/                   # temporary intermediates
 ```
 
-Logs are written under `logs/` in the repository root.
+All rule logs are self-contained under `<res_dir>/logs/`.
 
 ## Configuration
 
-The parameters are provided via the `params.yaml/` file. Sensible default values are provided there for each parameter. 
-
+Workflow parameters and defaults are defined in `config/config.yaml`. Override individual values on the CLI with `--config key=value` or pass an alternate config file via `--configfile path/to/my_config.yaml`.
 
 ## Running the workflow
 
-Make sure that you have snakemake and other dependencies specified in `requirements/requirements_base_env.yaml` installed before running the pipeline.
+Make sure that Snakemake and the base dependencies specified in `workflow/envs/base.yaml` are installed before running the pipeline.
 
 ```bash
-# Create snakemake environment
-conda env create --name cvg_amp_flow_base --file requirements/requirements_base_env.yaml
+# Create Snakemake base environment
+conda env create --name cvg_amp_flow_base --file workflow/envs/base.yaml
 
-# Activate environment 
+# Activate environment
 conda activate cvg_amp_flow_base
 
+# Lint workflow
+snakemake --snakefile workflow/Snakefile --lint --config sample_sheet=path/to/samples.csv
+
 # Dry run
-snakemake -n -p
+snakemake --snakefile workflow/Snakefile -n -p --config sample_sheet=path/to/samples.csv
 
-# Typical run (on internal infa)
-snakemake --cores 60 --use-conda --verbose --conda-frontend conda 
+# Typical run (on internal infra)
+snakemake --snakefile workflow/Snakefile --cores 60 --use-conda --verbose --conda-frontend conda
 
-# Keeping all temporary files. Useful for debugging 
-snakemake --cores 60 --use-conda --verbose --conda-frontend conda --notemp
+# Keeping all temporary files (useful for debugging)
+snakemake --snakefile workflow/Snakefile --cores 60 --use-conda --verbose --conda-frontend conda --notemp
+
+# Run unit tests
+pytest tests/ -v
 ```
 
 ## DAG
@@ -124,10 +170,10 @@ snakemake --cores 60 --use-conda --verbose --conda-frontend conda --notemp
 Generate and render the DAG:
 
 ```bash
-snakemake --dag | dot -Tsvg > dag.svg
+snakemake --snakefile workflow/Snakefile --dag | dot -Tsvg > dag.svg
 ```
 
-The current `dag.svg` corresponds to an example run where one dataset is represented twice in the sample sheet (trimmed and untrimmed branch) and mapped against two HSV2 reference IDs (UL23 and UL30), demonstrating reference fan-out, conditional primer trimming, and the visualization branch that produces BAMDash HTML reports.
+The current `dag.svg` corresponds to an example run where one dataset is represented twice in the sample sheet (trimmed and untrimmed branch) and mapped against two HSV2 reference IDs (UL23 and UL30), demonstrating reference fan-out, conditional primer trimming, and the visualization branch that produces BAMdash HTML reports.
 
 ![Workflow DAG](dag.svg)
 
@@ -135,9 +181,9 @@ The current `dag.svg` corresponds to an example run where one dataset is represe
 ## Hashing of references and bed files
 
 A single run can use several reference databases for mapping.
-In practice, many samples usually refere to the same reference for mapping, so rebuilding indexes for every sample would be inefficient.
+In practice, many samples usually refer to the same reference for mapping, so rebuilding indexes for every sample would be inefficient.
 
-To avoid this, the workflow creates a content hash, to only build a database once per reference:
+To avoid this, the workflow creates a content hash to only build a database once per reference:
 
 - If no BED file is provided, the hash is computed from the FASTA file only.
 - If a BED file is provided, the hash is computed from FASTA + BED together.
