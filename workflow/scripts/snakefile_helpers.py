@@ -10,10 +10,43 @@ import csv
 import hashlib
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from Bio import SeqIO
+
+
+@dataclass(frozen=True)
+class Sample:
+    """Validated per-sample inputs and derived reference metadata."""
+
+    name: str
+    reference_fasta: str
+    r1: str
+    r2: str
+    references: tuple[str, ...]
+    reference_hash: str
+    bed: str = ""
+    respro_db: str = ""
+
+    @property
+    def is_trimmed(self) -> bool:
+        """Return True when a primer BED file is configured for amplicon trimming."""
+
+        return bool(self.bed)
+
+    @property
+    def has_respro_db(self) -> bool:
+        """Return True when a ResistanceProfiler database is configured."""
+
+        return bool(self.respro_db)
+
+    @property
+    def ref_type(self) -> str:
+        """Return 'masked' for primer-trimmed samples, else 'unmasked'."""
+
+        return "masked" if self.is_trimmed else "unmasked"
 
 
 def hashfile(file_names: list[str]) -> str:
@@ -83,10 +116,10 @@ def read_bed_names(bed_path: str) -> list[str]:
     return names
 
 
-def load_samples_from_sheet(sample_sheet: str) -> dict[str, dict[str, Any]]:
-    """Load and validate the pipeline sample sheet into an internal map."""
+def load_samples_from_sheet(sample_sheet: str) -> dict[str, Sample]:
+    """Load and validate the pipeline sample sheet into a mapping of Sample entries."""
 
-    samples: dict[str, dict[str, Any]] = {}
+    samples: dict[str, Sample] = {}
     required_columns = {"sample", "reference_fasta", "r1", "r2"}
 
     with open(sample_sheet, newline="", encoding="utf-8-sig") as handle:
@@ -138,15 +171,16 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, dict[str, Any]]:
             if not effective_references:
                 raise ValueError(f"Sample '{sample}' has no usable references after FASTA/BED parsing")
 
-            samples[sample] = {
-                "reference_fasta": reference_fasta,
-                "bed": "" if is_missing(bed) else bed,
-                "respro_db": "" if is_missing(respro_db) else respro_db,
-                "r1": r1,
-                "r2": r2,
-                "references": effective_references,
-                "reference_hash": hashfile([reference_fasta]) if is_missing(bed) else hashfile([reference_fasta, bed]),
-            }
+            samples[sample] = Sample(
+                name=sample,
+                reference_fasta=reference_fasta,
+                bed="" if is_missing(bed) else bed,
+                respro_db="" if is_missing(respro_db) else respro_db,
+                r1=r1,
+                r2=r2,
+                references=tuple(effective_references),
+                reference_hash=hashfile([reference_fasta]) if is_missing(bed) else hashfile([reference_fasta, bed]),
+            )
 
     if not samples:
         raise ValueError("sample_sheet was provided but no samples were parsed")
@@ -175,22 +209,19 @@ class WorkflowContext:
 
     def __init__(
         self,
-        samples_map: Mapping[str, dict[str, Any]],
+        samples_map: Mapping[str, Sample],
         res_dir: str = "results",
     ) -> None:
-        self.samples_map: dict[str, dict[str, Any]] = dict(samples_map)
+        self.samples_map: dict[str, Sample] = dict(samples_map)
         self.res_dir: str = res_dir
         self.samples: list[str] = sorted(self.samples_map.keys())
         self.all_references: list[str] = sorted(
-            {ref for sample in self.samples for ref in self.samples_map[sample]["references"]}
+            {ref for sample in self.samples_map.values() for ref in sample.references}
         )
         # Check README section "Hashing of references and bed files" for this deduplication key.
         self.hash_to_files: dict[str, tuple[str, str]] = {
-            self.samples_map[sample]["reference_hash"]: (
-                self.samples_map[sample]["reference_fasta"],
-                self.samples_map[sample]["bed"],
-            )
-            for sample in self.samples
+            sample.reference_hash: (sample.reference_fasta, sample.bed)
+            for sample in self.samples_map.values()
         }
 
     @classmethod
@@ -209,11 +240,6 @@ class WorkflowContext:
         """Join a path fragment under the workflow result directory."""
 
         return str(Path(self.res_dir) / path_fragment)
-
-    def has_respro_db(self, sample: str) -> bool:
-        """Return True if a sample has a ResistanceProfiler database configured."""
-
-        return bool(self.samples_map[sample].get("respro_db"))
 
     def get_masking_input(self, wildcards: Any) -> dict[str, str]:
         """Resolve FASTA and BED inputs for mask_reference from a reference hash."""
@@ -239,10 +265,10 @@ class WorkflowContext:
     def get_indexed_reference_fasta(self, wildcards: Any) -> str:
         """Return the staged reference FASTA path for a sample."""
 
-        entry = self.samples_map[wildcards.sample]
-        hash_value = str(entry["reference_hash"])
-        ref_type = "masked" if entry["bed"] else "unmasked"
-        return self.res_path(f"references/{hash_value}/{hash_value}.{ref_type}.fasta")
+        sample = self.samples_map[wildcards.sample]
+        return self.res_path(
+            f"references/{sample.reference_hash}/{sample.reference_hash}.{sample.ref_type}.fasta"
+        )
 
     def get_indexed_reference_fasta_index(self, wildcards: Any) -> str:
         """Return the staged reference FASTA index (.fai) path for a sample."""
@@ -266,11 +292,8 @@ class WorkflowContext:
     def get_bam_input(self, wildcards: Any) -> str:
         """Select the primer-trimmed or untrimmed per-reference BAM path for downstream rules."""
 
-        suffix = (
-            "sorted.filtered.trimmed.bam"
-            if self.samples_map[wildcards.sample]["bed"]
-            else "sorted.filtered.bam"
-        )
+        sample = self.samples_map[wildcards.sample]
+        suffix = "sorted.filtered.trimmed.bam" if sample.is_trimmed else "sorted.filtered.bam"
         return self.res_path(
             f"{wildcards.sample}/mapping/{wildcards.sample}_{wildcards.reference}.{suffix}"
         )
@@ -278,26 +301,23 @@ class WorkflowContext:
     def get_all_bams_for_sample(self, wildcards: Any) -> list[str]:
         """Return all per-reference BAM paths (trimmed if BED is set, else untrimmed) for a sample."""
 
-        suffix = (
-            "sorted.filtered.trimmed.bam"
-            if self.samples_map[wildcards.sample]["bed"]
-            else "sorted.filtered.bam"
-        )
+        sample = self.samples_map[wildcards.sample]
+        suffix = "sorted.filtered.trimmed.bam" if sample.is_trimmed else "sorted.filtered.bam"
         return [
             self.res_path(
                 f"{wildcards.sample}/mapping/{wildcards.sample}_{reference}.{suffix}"
             )
-            for reference in self.samples_map[wildcards.sample]["references"]
+            for reference in sample.references
         ]
 
     def get_respro_db(self, wildcards: Any) -> str:
         """Return the configured ResistanceProfiler database path for a sample, or an empty string."""
 
-        return self.samples_map[wildcards.sample].get("respro_db") or ""
+        return self.samples_map[wildcards.sample].respro_db
 
     def get_amplicon_bed(self, wildcards: Any) -> str | list[str]:
         """Return the derived amplicon BED path when a primer BED is configured, else empty list."""
 
-        if self.samples_map[wildcards.sample]["bed"]:
+        if self.samples_map[wildcards.sample].is_trimmed:
             return self.res_path(f"{wildcards.sample}/{wildcards.sample}.amplicons.bed")
         return []

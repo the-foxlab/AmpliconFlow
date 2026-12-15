@@ -44,7 +44,7 @@ rule merge_aln_and_cons_together:
         bai=lambda wildcards: [f"{bam}.bai" for bam in ctx.get_all_bams_for_sample(wildcards)],
         fastas=lambda wildcards: [
             ctx.res_path(f"{wildcards.sample}/consensus/{wildcards.sample}_{reference}_consensus.fa")
-            for reference in ctx.samples_map[wildcards.sample]["references"]
+            for reference in ctx.samples_map[wildcards.sample].references
         ],
     output:
         merged_bam=ctx.res_path("{sample}/{sample}.bam"),

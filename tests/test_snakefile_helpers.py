@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from workflow.scripts.snakefile_helpers import (
+    Sample,
     WorkflowContext,
     build_wildcard_regex,
     hashfile,
@@ -72,13 +73,18 @@ class TestLoadSamplesFromSheetWhitespace:
         # Assert
         assert list(samples.keys()) == ["sample_1_trimmed"]
         entry = samples["sample_1_trimmed"]
-        assert entry["reference_fasta"] == str(files["fasta"])
-        assert entry["bed"] == str(files["bed"])
-        assert entry["respro_db"] == str(files["respro_db"])
-        assert entry["r1"] == str(files["r1"])
-        assert entry["r2"] == str(files["r2"])
-        assert entry["references"] == ["ref_a"]
-        assert entry["reference_hash"] == hashfile([str(files["fasta"]), str(files["bed"])])
+        assert isinstance(entry, Sample)
+        assert entry.name == "sample_1_trimmed"
+        assert entry.reference_fasta == str(files["fasta"])
+        assert entry.bed == str(files["bed"])
+        assert entry.respro_db == str(files["respro_db"])
+        assert entry.r1 == str(files["r1"])
+        assert entry.r2 == str(files["r2"])
+        assert entry.references == ("ref_a",)
+        assert entry.reference_hash == hashfile([str(files["fasta"]), str(files["bed"])])
+        assert entry.is_trimmed is True
+        assert entry.has_respro_db is True
+        assert entry.ref_type == "masked"
 
     def test_parses_untrimmed_row_with_empty_optional_fields_and_spaces(
         self,
@@ -99,10 +105,13 @@ class TestLoadSamplesFromSheetWhitespace:
 
         # Assert
         entry = samples["sample_untrimmed"]
-        assert entry["bed"] == ""
-        assert entry["respro_db"] == ""
-        assert entry["references"] == ["ref_a", "ref_b"]
-        assert entry["reference_hash"] == hashfile([str(files["fasta"])])
+        assert entry.bed == ""
+        assert entry.respro_db == ""
+        assert entry.references == ("ref_a", "ref_b")
+        assert entry.reference_hash == hashfile([str(files["fasta"])])
+        assert entry.is_trimmed is False
+        assert entry.has_respro_db is False
+        assert entry.ref_type == "unmasked"
 
     def test_example_sample_sheet_has_no_spaces_after_commas(self) -> None:
         # Arrange
@@ -155,15 +164,15 @@ class TestWorkflowContext:
             encoding="utf-8",
         )
         ctx = WorkflowContext.from_config({"sample_sheet": str(sheet), "res_dir": "out"})
-        trimmed_hash = ctx.samples_map["s_trimmed"]["reference_hash"]
-        untrimmed_hash = ctx.samples_map["s_untrimmed"]["reference_hash"]
+        trimmed_hash = ctx.samples_map["s_trimmed"].reference_hash
+        untrimmed_hash = ctx.samples_map["s_untrimmed"].reference_hash
 
         # Act & Assert
         assert ctx.samples == ["s_trimmed", "s_untrimmed"]
         assert ctx.all_references == ["ref_a", "ref_b"]
         assert ctx.res_path("report_summary.html") == "out/report_summary.html"
-        assert ctx.has_respro_db("s_trimmed") is True
-        assert ctx.has_respro_db("s_untrimmed") is False
+        assert ctx.samples_map["s_trimmed"].has_respro_db is True
+        assert ctx.samples_map["s_untrimmed"].has_respro_db is False
 
         assert ctx.get_masking_input(SimpleNamespace(hash_value=trimmed_hash)) == {
             "ref": str(files["fasta"]),

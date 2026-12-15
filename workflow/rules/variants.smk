@@ -131,13 +131,13 @@ rule merge_vcfs_together:
             ctx.res_path(
                 f"{wildcards.sample}/variants/{wildcards.sample}_{reference}.ivar.lofreq_filtered.normalized.vcf.gz"
             )
-            for reference in ctx.samples_map[wildcards.sample]["references"]
+            for reference in ctx.samples_map[wildcards.sample].references
         ],
         tbis=lambda wildcards: [
             ctx.res_path(
                 f"{wildcards.sample}/variants/{wildcards.sample}_{reference}.ivar.lofreq_filtered.normalized.vcf.gz.tbi"
             )
-            for reference in ctx.samples_map[wildcards.sample]["references"]
+            for reference in ctx.samples_map[wildcards.sample].references
         ],
     output:
         merged_vcfs=ctx.res_path("{sample}/{sample}.vcf"),

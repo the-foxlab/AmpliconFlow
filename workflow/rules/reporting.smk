@@ -7,7 +7,7 @@ import yaml
 rule primers_to_amplicons:
     """Derive an amplicon interval BED file from paired primer BED entries for BAMdash track visualization."""
     input:
-        bed=lambda wildcards: ctx.samples_map[wildcards.sample]["bed"],
+        bed=lambda wildcards: ctx.samples_map[wildcards.sample].bed,
         script=workflow.source_path("../scripts/primers_to_amplicons.py"),
     output:
         bed=temp(ctx.res_path("{sample}/{sample}.amplicons.bed")),
@@ -47,8 +47,8 @@ rule visualize_bam_bamdash:
         filetype="html svg" if config.get("bamdash_static", True) else "html",
         offline="--offline" if config.get("bamdash_offline", True) else "--no-offline",
         add_track=lambda wildcards: (
-            [ctx.samples_map[wildcards.sample]["bed"], ctx.get_amplicon_bed(wildcards)]
-            if ctx.samples_map[wildcards.sample]["bed"]
+            [ctx.samples_map[wildcards.sample].bed, ctx.get_amplicon_bed(wildcards)]
+            if ctx.samples_map[wildcards.sample].is_trimmed
             else []
         ),
     threads: 1
@@ -74,7 +74,7 @@ rule create_run_report:
         respro=[
             ctx.res_path(f"{sample}/{sample}.respro.html")
             for sample in ctx.samples
-            if ctx.has_respro_db(sample)
+            if ctx.samples_map[sample].has_respro_db
         ],
         sample_sheet=config["sample_sheet"],
     output:
@@ -89,13 +89,13 @@ rule create_run_report:
         stderr=ctx.res_path("logs/create_run_report.stderr.log"),
     params:
         references=lambda wildcards: json.dumps(
-            {sample: ctx.samples_map[sample]["references"] for sample in ctx.samples}
+            {sample: ctx.samples_map[sample].references for sample in ctx.samples}
         ),
         respro_reports=lambda wildcards: json.dumps(
             {
                 sample: f"{sample}/{sample}.respro.html"
                 for sample in ctx.samples
-                if ctx.has_respro_db(sample)
+                if ctx.samples_map[sample].has_respro_db
             }
         ),
         config_yaml=lambda wildcards: yaml.safe_dump(

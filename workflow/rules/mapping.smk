@@ -70,7 +70,7 @@ rule trim_bam:
         stdout=ctx.res_path("logs/{sample}/trim_bam_{reference}.stdout.log"),
         stderr=ctx.res_path("logs/{sample}/trim_bam_{reference}.stderr.log"),
     params:
-        bed_fn=lambda wildcards: ctx.samples_map[wildcards.sample]["bed"],
+        bed_fn=lambda wildcards: ctx.samples_map[wildcards.sample].bed,
         prefix=lambda wildcards: ctx.res_path(
             f"{wildcards.sample}/mapping/{wildcards.sample}_{wildcards.reference}.temp.bam"
         ),

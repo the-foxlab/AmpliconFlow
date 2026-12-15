@@ -4,8 +4,8 @@
 rule qc_trim:
     """Run fastp adapter/quality trimming and generate per-sample QC HTML and JSON reports."""
     input:
-        r1=lambda wildcards: ctx.samples_map[wildcards.sample]["r1"],
-        r2=lambda wildcards: ctx.samples_map[wildcards.sample]["r2"],
+        r1=lambda wildcards: ctx.samples_map[wildcards.sample].r1,
+        r2=lambda wildcards: ctx.samples_map[wildcards.sample].r2,
     output:
         r1=temp(ctx.res_path("{sample}/qc/{sample}_R1.fastq.gz")),
         r2=temp(ctx.res_path("{sample}/qc/{sample}_R2.fastq.gz")),

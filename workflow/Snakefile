@@ -30,7 +30,7 @@ rule all:
         [
             ctx.res_path(f"{sample}/{sample}.respro.html")
             for sample in ctx.samples
-            if ctx.has_respro_db(sample)
+            if ctx.samples_map[sample].has_respro_db
         ],
         [ctx.res_path(f"{sample}/{sample}_variants.tsv") for sample in ctx.samples],
         ctx.res_path("report_summary.html"),
