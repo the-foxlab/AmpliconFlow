@@ -1,10 +1,8 @@
-# CVG Amplicon Flow
+# AmpliconFlow
 
 > **Note:** This repository is under active development.
 
-This project provides a [Snakemake](https://snakemake.readthedocs.io/) 9 workflow ported from a Galaxy pipeline previously developed and used by the **Clinical Virus Genomics** research group at the **Institute of Virology, Freiburg**.
-
-The primary goal is to offer a simple, automated pipeline for generating **consensus genomes** and **variant call files (VCF)** from amplicon-based viral NGS data.
+AmpliconFlow is a [Snakemake](https://snakemake.readthedocs.io/) 9 workflow for generating **consensus genomes** and **variant call files (VCF)** from amplicon-based (and untrimmed/WGS) viral NGS data.
 
 ### Key Inputs & Outputs
 
@@ -144,10 +142,10 @@ Make sure that Snakemake and the base dependencies specified in `workflow/envs/b
 
 ```bash
 # Create Snakemake base environment
-conda env create --name cvg_amp_flow_base --file workflow/envs/base.yaml
+conda env create --name ampliconflow_base --file workflow/envs/base.yaml
 
 # Activate environment
-conda activate cvg_amp_flow_base
+conda activate ampliconflow_base
 
 # Lint workflow
 snakemake --snakefile workflow/Snakefile --lint --config sample_sheet=path/to/samples.csv

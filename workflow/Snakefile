@@ -1,4 +1,4 @@
-# Main Snakemake entrypoint for the CVG Amplicon Flow viral NGS pipeline.
+# Main Snakemake entrypoint for the AmpliconFlow viral NGS pipeline.
 
 configfile: "config/config.yaml"
 
