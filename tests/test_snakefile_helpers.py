@@ -11,8 +11,8 @@ import pytest
 from workflow.scripts.snakefile_helpers import (
     Sample,
     WorkflowContext,
+    build_ref_id,
     build_wildcard_regex,
-    hashfile,
     load_samples_from_sheet,
 )
 
@@ -81,7 +81,7 @@ class TestLoadSamplesFromSheetWhitespace:
         assert entry.r1 == str(files["r1"])
         assert entry.r2 == str(files["r2"])
         assert entry.references == ("ref_a",)
-        assert entry.reference_hash == hashfile([str(files["fasta"]), str(files["bed"])])
+        assert entry.ref_id == build_ref_id(str(files["fasta"]), str(files["bed"]))
         assert entry.is_trimmed is True
         assert entry.has_respro_db is True
         assert entry.ref_type == "masked"
@@ -108,7 +108,7 @@ class TestLoadSamplesFromSheetWhitespace:
         assert entry.bed == ""
         assert entry.respro_db == ""
         assert entry.references == ("ref_a", "ref_b")
-        assert entry.reference_hash == hashfile([str(files["fasta"])])
+        assert entry.ref_id == build_ref_id(str(files["fasta"]))
         assert entry.is_trimmed is False
         assert entry.has_respro_db is False
         assert entry.ref_type == "unmasked"
@@ -164,8 +164,8 @@ class TestWorkflowContext:
             encoding="utf-8",
         )
         ctx = WorkflowContext.from_config({"sample_sheet": str(sheet), "res_dir": "out"})
-        trimmed_hash = ctx.samples_map["s_trimmed"].reference_hash
-        untrimmed_hash = ctx.samples_map["s_untrimmed"].reference_hash
+        trimmed_ref_id = ctx.samples_map["s_trimmed"].ref_id
+        untrimmed_ref_id = ctx.samples_map["s_untrimmed"].ref_id
 
         # Act & Assert
         assert ctx.samples == ["s_trimmed", "s_untrimmed"]
@@ -173,19 +173,22 @@ class TestWorkflowContext:
         assert ctx.res_path("report_summary.html") == "out/report_summary.html"
         assert ctx.samples_map["s_trimmed"].has_respro_db is True
         assert ctx.samples_map["s_untrimmed"].has_respro_db is False
+        assert trimmed_ref_id.startswith("reference_")
+        assert untrimmed_ref_id.startswith("reference_")
+        assert trimmed_ref_id != untrimmed_ref_id
 
-        assert ctx.get_masking_input(SimpleNamespace(hash_value=trimmed_hash)) == {
+        assert ctx.get_masking_input(SimpleNamespace(ref_id=trimmed_ref_id)) == {
             "ref": str(files["fasta"]),
             "bed": str(files["bed"]),
         }
         assert (
-            ctx.get_unmasked_reference_fasta(SimpleNamespace(hash_value=untrimmed_hash))
+            ctx.get_unmasked_reference_fasta(SimpleNamespace(ref_id=untrimmed_ref_id))
             == str(files["fasta"])
         )
         with pytest.raises(ValueError, match="no BED file"):
-            ctx.get_masking_input(SimpleNamespace(hash_value=untrimmed_hash))
+            ctx.get_masking_input(SimpleNamespace(ref_id=untrimmed_ref_id))
         with pytest.raises(ValueError, match="has a BED file"):
-            ctx.get_unmasked_reference_fasta(SimpleNamespace(hash_value=trimmed_hash))
+            ctx.get_unmasked_reference_fasta(SimpleNamespace(ref_id=trimmed_ref_id))
 
         wc_trimmed = SimpleNamespace(sample="s_trimmed", reference="ref_a")
         wc_untrimmed = SimpleNamespace(sample="s_untrimmed", reference="ref_b")
@@ -205,8 +208,8 @@ class TestWorkflowContext:
         assert ctx.get_amplicon_bed(wc_untrimmed) == []
         assert ctx.get_respro_db(wc_trimmed) == str(files["respro_db"])
         assert ctx.get_respro_db(wc_untrimmed) == ""
-        assert ctx.get_indexed_reference_fasta(wc_trimmed).endswith(f"{trimmed_hash}.masked.fasta")
-        assert ctx.get_indexed_reference_fasta_index(wc_untrimmed).endswith(f"{untrimmed_hash}.unmasked.fasta.fai")
+        assert ctx.get_indexed_reference_fasta(wc_trimmed).endswith(f"{trimmed_ref_id}.masked.fasta")
+        assert ctx.get_indexed_reference_fasta_index(wc_untrimmed).endswith(f"{untrimmed_ref_id}.unmasked.fasta.fai")
         bwa_files = ctx.get_bwa_files(wc_trimmed)
         assert set(bwa_files.keys()) == {
             "ref",
@@ -217,6 +220,6 @@ class TestWorkflowContext:
             "ref_pac",
             "ref_sa",
         }
-        assert bwa_files["ref"] == f"out/references/{trimmed_hash}/{trimmed_hash}.masked.fasta"
+        assert bwa_files["ref"] == f"out/references/{trimmed_ref_id}/{trimmed_ref_id}.masked.fasta"
         assert bwa_files["ref_bwt"] == f"{bwa_files['ref']}.bwt"
 

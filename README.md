@@ -114,8 +114,8 @@ All workflow outputs and rule logs are written under `res_dir` from `config/conf
     <sample>/
       *.{stdout,stderr}.log
   references/
-    <reference_hash>/
-      <reference_hash>.masked.fasta or <reference_hash>.unmasked.fasta
+    <ref_id>/
+      <ref_id>.masked.fasta or <ref_id>.unmasked.fasta
       *.fai *.amb *.ann *.bwt *.pac *.sa
   <sample>/
     <sample>.bam
@@ -178,18 +178,17 @@ The current `dag.svg` corresponds to an example run where one dataset is represe
 ![Workflow DAG](dag.svg)
 
 
-## Hashing of references and bed files
+## Deduplicating references and primer BED files
 
 A single run can use several reference databases for mapping.
 In practice, many samples usually refer to the same reference for mapping, so rebuilding indexes for every sample would be inefficient.
 
-To avoid this, the workflow creates a content hash to only build a database once per reference:
+To avoid this, the workflow derives a short, readable reference ID (`<fasta_stem>_<8-char-path-hash>`) from the resolved input paths so each unique combination is staged and indexed once:
 
-- If no BED file is provided, the hash is computed from the FASTA file only.
-- If a BED file is provided, the hash is computed from FASTA + BED together.
+- If no BED file is provided, the ID is derived from the resolved FASTA path only.
+- If a BED file is provided, the ID is derived from the resolved FASTA + BED paths together.
 
-Including the BED file is important because primer trimming changes the effective reference used for mapping.
-So the same FASTA with a different BED must produce a different hash and a different cached database.
+Including the BED file is important because primer masking changes the effective reference used for mapping.
+So the same FASTA with a different BED produces a different reference ID and a separate staged reference.
 
-During sample-sheet loading, the workflow builds a dictionary that maps each sample's `(reference_fasta, bed)` combination to its hash.
-That hash is then used as the key for reusing or creating the corresponding reference database artifacts.
+During sample-sheet loading, `WorkflowContext` maps each unique `ref_id` to its `(reference_fasta, bed)` pair and reuses the corresponding staged reference and BWA/samtools index files across all samples sharing that ID.

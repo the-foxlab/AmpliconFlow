@@ -16,7 +16,7 @@ wildcard_constraints:
     sample=build_wildcard_regex(ctx.samples),
     reference=build_wildcard_regex(ctx.all_references),
     ref_type="masked|unmasked",
-    hash_value="[0-9a-f]{64}",
+    ref_id=build_wildcard_regex(ctx.ref_id_to_files.keys()),
 
 
 rule all:

@@ -1,7 +1,5 @@
 # Variant calling, VCF conversion, filtering, normalization, merging, and field extraction rules.
 
-from snakefile_helpers import format_snpsift_fields
-
 
 rule call_variants_ivar:
     """Call per-reference variants with samtools mpileup and iVar variants."""
@@ -164,7 +162,10 @@ rule snpsift_extract_fields:
     log:
         stderr=ctx.res_path("logs/{sample}/snpsift_extract_fields.stderr.log"),
     params:
-        fields=format_snpsift_fields(config),
+        fields=config.get(
+            "snpsift_extract_fields",
+            ["CHROM", "POS", "REF", "ALT", "FILTER", "DP", "AF"],
+        ),
     threads: 1
     resources:
         mem_mb=2048,
@@ -172,5 +173,5 @@ rule snpsift_extract_fields:
         "../envs/snpsift.yaml"
     shell:
         """
-        SnpSift extractFields {input.vcf:q} {params.fields} > {output.tsv:q} 2> {log.stderr:q};
+        SnpSift extractFields {input.vcf:q} {params.fields:q} > {output.tsv:q} 2> {log.stderr:q};
         """

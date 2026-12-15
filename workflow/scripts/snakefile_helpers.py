@@ -26,7 +26,7 @@ class Sample:
     r1: str
     r2: str
     references: tuple[str, ...]
-    reference_hash: str
+    ref_id: str
     bed: str = ""
     respro_db: str = ""
 
@@ -49,24 +49,13 @@ class Sample:
         return "masked" if self.is_trimmed else "unmasked"
 
 
-def hashfile(file_names: list[str]) -> str:
-    """Compute a SHA256 digest across one or more files.
+def build_ref_id(fasta_path: str, *extra_paths: str) -> str:
+    """Build a short, readable, deterministic ID from resolved reference input paths."""
 
-    Files are read in chunks to avoid loading large references into memory.
-    """
-
-    buffer_size = 65536
-    sha256 = hashlib.sha256()
-
-    for file_name in file_names:
-        with open(file_name, "rb") as handle:
-            while True:
-                data = handle.read(buffer_size)
-                if not data:
-                    break
-                sha256.update(data)
-
-    return sha256.hexdigest()
+    resolved = [str(Path(path).resolve()) for path in (fasta_path, *extra_paths) if path]
+    digest = hashlib.sha256("\0".join(resolved).encode("utf-8")).hexdigest()[:8]
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(fasta_path).stem).strip("._-") or "ref"
+    return f"{stem}_{digest}"
 
 
 def is_missing(value: Any) -> bool:
@@ -121,6 +110,8 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, Sample]:
 
     samples: dict[str, Sample] = {}
     required_columns = {"sample", "reference_fasta", "r1", "r2"}
+    fasta_names_cache: dict[Path, list[str]] = {}
+    bed_names_cache: dict[Path, list[str]] = {}
 
     with open(sample_sheet, newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle, delimiter=",")
@@ -150,10 +141,17 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, Sample]:
             if sample in samples:
                 raise ValueError(f"Duplicate sample in sample_sheet: '{sample}'")
 
-            reference_names = read_fasta_names(reference_fasta)
+            fasta_key = Path(reference_fasta).resolve()
+            if fasta_key not in fasta_names_cache:
+                fasta_names_cache[fasta_key] = read_fasta_names(reference_fasta)
+            reference_names = fasta_names_cache[fasta_key]
+
             bed_names: list[str] = []
             if bed:
-                bed_names = read_bed_names(bed)
+                bed_key = Path(bed).resolve()
+                if bed_key not in bed_names_cache:
+                    bed_names_cache[bed_key] = read_bed_names(bed)
+                bed_names = bed_names_cache[bed_key]
                 unknown_bed_names = sorted(set(bed_names) - set(reference_names))
                 if unknown_bed_names:
                     raise ValueError(
@@ -168,7 +166,7 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, Sample]:
                 r1=r1,
                 r2=r2,
                 references=tuple(bed_names or reference_names),
-                reference_hash=hashfile([reference_fasta, bed] if bed else [reference_fasta]),
+                ref_id=build_ref_id(reference_fasta, bed),
             )
 
     if not samples:
@@ -183,16 +181,6 @@ def build_wildcard_regex(values: Iterable[str]) -> str:
     return "|".join(re.escape(value) for value in ordered)
 
 
-def format_snpsift_fields(cfg: Mapping[str, Any]) -> str:
-    """Return the shell-quoted SnpSift extractFields column list from config."""
-
-    fields = cfg.get(
-        "snpsift_extract_fields",
-        ["CHROM", "POS", "REF", "ALT", "FILTER", "DP", "AF"],
-    )
-    return " ".join(f"'{field}'" for field in fields)
-
-
 class WorkflowContext:
     """Hold parsed sample metadata and provide bound Snakemake input/path helpers."""
 
@@ -202,14 +190,14 @@ class WorkflowContext:
         res_dir: str = "results",
     ) -> None:
         self.samples_map: dict[str, Sample] = dict(samples_map)
-        self.res_dir: str = res_dir
+        self.res_dir: Path = Path(res_dir)
         self.samples: list[str] = sorted(self.samples_map.keys())
         self.all_references: list[str] = sorted(
             {ref for sample in self.samples_map.values() for ref in sample.references}
         )
-        # Check README section "Hashing of references and bed files" for this deduplication key.
-        self.hash_to_files: dict[str, tuple[str, str]] = {
-            sample.reference_hash: (sample.reference_fasta, sample.bed)
+        # Check README section "Deduplicating references and primer BED files" for this key.
+        self.ref_id_to_files: dict[str, tuple[str, str]] = {
+            sample.ref_id: (sample.reference_fasta, sample.bed)
             for sample in self.samples_map.values()
         }
 
@@ -228,12 +216,12 @@ class WorkflowContext:
     def res_path(self, path_fragment: str) -> str:
         """Join a path fragment under the workflow result directory."""
 
-        return str(Path(self.res_dir) / path_fragment)
+        return str(self.res_dir / path_fragment)
 
     def get_masking_input(self, wildcards: Any) -> dict[str, str]:
-        """Resolve FASTA and BED inputs for mask_reference from a reference hash."""
+        """Resolve FASTA and BED inputs for mask_reference from a reference ID."""
 
-        fasta_fn, bed_fn = self.hash_to_files[wildcards.hash_value]
+        fasta_fn, bed_fn = self.ref_id_to_files[wildcards.ref_id]
         if not bed_fn or not fasta_fn:
             raise ValueError(
                 f"Reference {fasta_fn} has no BED file, but mask_reference was triggered"
@@ -241,12 +229,12 @@ class WorkflowContext:
         return {"ref": fasta_fn, "bed": bed_fn}
 
     def get_unmasked_reference_fasta(self, wildcards: Any) -> str:
-        """Resolve the raw FASTA input for copy_reference from a reference hash."""
+        """Resolve the raw FASTA input for copy_reference from a reference ID."""
 
-        fasta_fn, bed_fn = self.hash_to_files[wildcards.hash_value]
+        fasta_fn, bed_fn = self.ref_id_to_files[wildcards.ref_id]
         if bed_fn or not fasta_fn:
             raise ValueError(
-                f"Reference {wildcards.hash_value} has a BED file, "
+                f"Reference {wildcards.ref_id} has a BED file, "
                 "but mask_reference was not triggered"
             )
         return fasta_fn
@@ -256,7 +244,7 @@ class WorkflowContext:
 
         sample = self.samples_map[wildcards.sample]
         return self.res_path(
-            f"references/{sample.reference_hash}/{sample.reference_hash}.{sample.ref_type}.fasta"
+            f"references/{sample.ref_id}/{sample.ref_id}.{sample.ref_type}.fasta"
         )
 
     def get_indexed_reference_fasta_index(self, wildcards: Any) -> str:
