@@ -15,16 +15,16 @@ rule call_variants_ivar:
         stdout=ctx.res_path("logs/{sample}/call_variants_ivar_{reference}.stdout.log"),
         stderr=ctx.res_path("logs/{sample}/call_variants_ivar_{reference}.stderr.log"),
     params:
-        mpileup_A="-A" if config.get("ivar_variant_mpileup_A", True) else "",
-        mpileup_d=config.get("ivar_variant_mpileup_d", 0),
-        mpileup_B="-B" if config.get("ivar_variant_mpileup_B", True) else "",
-        mpileup_Q=config.get("ivar_variant_mpileup_Q", 0),
-        ivar_prefix=lambda wildcards: ctx.res_path(
+        include_anomalous_pairs_flag="-A" if config["ivar_variants_include_anomalous_pairs"] else "",
+        max_pileup_depth=config["ivar_variants_max_pileup_depth"],
+        disable_baq_flag="-B" if config["ivar_variants_disable_baq"] else "",
+        mpileup_min_base_quality=config["ivar_variants_mpileup_min_base_quality"],
+        output_prefix=lambda wildcards: ctx.res_path(
             f"{wildcards.sample}/variants/{wildcards.sample}_{wildcards.reference}.ivar"
         ),
-        ivar_q=config.get("ivar_variant_min_variant_quality", 30),
-        ivar_t=config.get("ivar_variant_t", 0.0),
-        ref_name=lambda wildcards: wildcards.reference,
+        min_base_quality=config["ivar_variants_min_base_quality"],
+        min_allele_frequency=config["ivar_variants_min_allele_frequency"],
+        reference_name=lambda wildcards: wildcards.reference,
     threads: 1
     resources:
         mem_mb=4096,
@@ -32,10 +32,12 @@ rule call_variants_ivar:
         "../envs/aln.yaml"
     shell:
         """
-        samtools faidx {input.ref:q} {params.ref_name:q} > {output.temp_fasta:q} 2> {log.stderr:q};
-        samtools mpileup {params.mpileup_A} -d {params.mpileup_d} {params.mpileup_B} -Q {params.mpileup_Q} \
+        samtools faidx {input.ref:q} {params.reference_name:q} > {output.temp_fasta:q} 2> {log.stderr:q};
+        samtools mpileup {params.include_anomalous_pairs_flag} -d {params.max_pileup_depth} \
+            {params.disable_baq_flag} -Q {params.mpileup_min_base_quality} \
             --reference {output.temp_fasta:q} {input.bam:q} 2>> {log.stderr:q} | \
-        ivar variants -p {params.ivar_prefix:q} -q {params.ivar_q} -t {params.ivar_t} -r {input.ref:q} \
+        ivar variants -p {params.output_prefix:q} -q {params.min_base_quality} \
+            -t {params.min_allele_frequency} -r {input.ref:q} \
             > {log.stdout:q} 2>> {log.stderr:q};
         """
 
@@ -71,11 +73,11 @@ rule filter_variants_lofreq:
         stdout=ctx.res_path("logs/{sample}/filter_variants_lofreq_{reference}.stdout.log"),
         stderr=ctx.res_path("logs/{sample}/filter_variants_lofreq_{reference}.stderr.log"),
     params:
-        lofreq_no_defaults="--no-defaults " if config.get("lofreq_filter_no_defaults", True) else "",
-        lofreq_v=config.get("lofreq_filter_v", 20),
-        lofreq_V=config.get("lofreq_filter_V", 0),
-        lofreq_a=config.get("lofreq_filter_a", 0.1),
-        lofreq_A=config.get("lofreq_filter_A", 0.0),
+        disable_lofreq_defaults_flag="--no-defaults" if config["variant_filter_disable_lofreq_defaults"] else "",
+        min_depth=config["variant_filter_min_depth"],
+        max_depth=config["variant_filter_max_depth"],
+        min_allele_frequency=config["variant_filter_min_allele_frequency"],
+        max_allele_frequency=config["variant_filter_max_allele_frequency"],
     threads: 1
     resources:
         mem_mb=2048,
@@ -83,8 +85,10 @@ rule filter_variants_lofreq:
         "../envs/lofreq.yaml"
     shell:
         """
-        lofreq filter -i {input.vcf:q} {params.lofreq_no_defaults} --verbose -v {params.lofreq_v} -V {params.lofreq_V} \
-            -a {params.lofreq_a} -A {params.lofreq_A} -o {output.vcf:q} > {log.stdout:q} 2> {log.stderr:q};
+        lofreq filter -i {input.vcf:q} {params.disable_lofreq_defaults_flag} --verbose \
+            -v {params.min_depth} -V {params.max_depth} \
+            -a {params.min_allele_frequency} -A {params.max_allele_frequency} \
+            -o {output.vcf:q} > {log.stdout:q} 2> {log.stderr:q};
         """
 
 
@@ -103,9 +107,9 @@ rule bcftools_normalize_variants:
         stdout=ctx.res_path("logs/{sample}/bcftools_normalize_variants_{reference}.stdout.log"),
         stderr=ctx.res_path("logs/{sample}/bcftools_normalize_variants_{reference}.stderr.log"),
     params:
-        check_ref=config.get("bcftools_normalize_check_ref", "w"),
-        site_win=config.get("bcftools_normalize_site_win", 1000),
-        sort=config.get("bcftools_normalize_sort", "pos"),
+        ref_mismatch_action=config["bcftools_norm_ref_mismatch_action"],
+        site_window=config["bcftools_norm_site_window"],
+        sort_mode=config["bcftools_norm_sort_mode"],
     threads: 4
     resources:
         mem_mb=4096,
@@ -115,8 +119,8 @@ rule bcftools_normalize_variants:
         """
         bgzip -c {input.vcf:q} > {output.input_gz:q} 2> {log.stderr:q};
         bcftools index {output.input_gz:q} > {log.stdout:q} 2>> {log.stderr:q};
-        bcftools norm --fasta-ref {input.ref:q} --check-ref {params.check_ref} --site-win {params.site_win} \
-            --sort {params.sort} --output-type z \
+        bcftools norm --fasta-ref {input.ref:q} --check-ref {params.ref_mismatch_action:q} \
+            --site-win {params.site_window} --sort {params.sort_mode:q} --output-type z \
             --threads {threads} -o {output.vcf:q} {output.input_gz:q} >> {log.stdout:q} 2>> {log.stderr:q};
         bcftools index -t {output.vcf:q} >> {log.stdout:q} 2>> {log.stderr:q};
         """
@@ -162,10 +166,7 @@ rule snpsift_extract_fields:
     log:
         stderr=ctx.res_path("logs/{sample}/snpsift_extract_fields.stderr.log"),
     params:
-        fields=config.get(
-            "snpsift_extract_fields",
-            ["CHROM", "POS", "REF", "ALT", "FILTER", "DP", "AF"],
-        ),
+        extract_fields=config["snpsift_extract_fields"],
     threads: 1
     resources:
         mem_mb=2048,
@@ -173,5 +174,5 @@ rule snpsift_extract_fields:
         "../envs/snpsift.yaml"
     shell:
         """
-        SnpSift extractFields {input.vcf:q} {params.fields:q} > {output.tsv:q} 2> {log.stderr:q};
+        SnpSift extractFields {input.vcf:q} {params.extract_fields:q} > {output.tsv:q} 2> {log.stderr:q};
         """

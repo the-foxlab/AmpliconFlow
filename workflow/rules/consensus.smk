@@ -12,17 +12,17 @@ rule create_consensus:
         stdout=ctx.res_path("logs/{sample}/create_consensus_{reference}.stdout.log"),
         stderr=ctx.res_path("logs/{sample}/create_consensus_{reference}.stderr.log"),
     params:
-        min_quality=config.get("cons_ivar_min_variant_quality", 30),
-        min_freq=config.get("cons_ivar_min_consensus_frequency", 0.75),
-        min_insertion_freq=config.get("cons_ivar_min_insertion_frequency", 0.75),
-        min_depth=config.get("cons_ivar_min_depth", 20),
-        prefix=lambda wildcards: ctx.res_path(
+        include_anomalous_pairs_flag="-A" if config["consensus_include_anomalous_pairs"] else "",
+        output_zero_depth_flag="-a" if config["consensus_output_zero_depth_positions"] else "",
+        max_pileup_depth=config["consensus_max_pileup_depth"],
+        mpileup_min_base_quality=config["consensus_mpileup_min_base_quality"],
+        min_base_quality=config["consensus_min_base_quality"],
+        min_allele_frequency=config["consensus_min_allele_frequency"],
+        min_insertion_frequency=config["consensus_min_insertion_frequency"],
+        min_depth=config["consensus_min_depth"],
+        output_prefix=lambda wildcards: ctx.res_path(
             f"{wildcards.sample}/consensus/{wildcards.sample}_{wildcards.reference}_consensus"
         ),
-        mpileup_A="-A" if config.get("cons_mpileup_A", True) else "",
-        mpileup_a="-a" if config.get("cons_mpileup_a", True) else "",
-        mpileup_d=config.get("cons_mpileup_d", 0),
-        mpileup_Q=config.get("cons_mpileup_Q", 0),
     threads: 1
     resources:
         mem_mb=4096,
@@ -30,9 +30,11 @@ rule create_consensus:
         "../envs/aln.yaml"
     shell:
         """
-        samtools mpileup {params.mpileup_A} {params.mpileup_a} -d {params.mpileup_d} -Q {params.mpileup_Q} \
+        samtools mpileup {params.include_anomalous_pairs_flag} {params.output_zero_depth_flag} \
+            -d {params.max_pileup_depth} -Q {params.mpileup_min_base_quality} \
             {input.bam:q} 2> {log.stderr:q} | \
-        ivar consensus -p {params.prefix:q} -q {params.min_quality} -t {params.min_freq} -c {params.min_insertion_freq} \
+        ivar consensus -p {params.output_prefix:q} -q {params.min_base_quality} \
+            -t {params.min_allele_frequency} -c {params.min_insertion_frequency} \
             -m {params.min_depth} -n N > {log.stdout:q} 2>> {log.stderr:q};
         """
 

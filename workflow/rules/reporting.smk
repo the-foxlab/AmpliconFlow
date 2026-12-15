@@ -40,13 +40,13 @@ rule visualize_bam_bamdash:
         stdout=ctx.res_path("logs/{sample}/visualize_bam_bamdash.stdout.log"),
         stderr=ctx.res_path("logs/{sample}/visualize_bam_bamdash.stderr.log"),
     params:
-        prefix=lambda wildcards, output: f"{output.bamdash_dir}/{wildcards.sample}_plot",
-        bs=config.get("bamdash_bs", 10),
-        coverage=config.get("bamdash_coverage", 10),
-        quality=config.get("bamdash_quality", 30),
-        filetype="html svg" if config.get("bamdash_static", True) else "html",
-        offline="--offline" if config.get("bamdash_offline", True) else "--no-offline",
-        add_track=lambda wildcards: (
+        output_prefix=lambda wildcards, output: f"{output.bamdash_dir}/{wildcards.sample}_plot",
+        bin_size=config["bamdash_bin_size"],
+        min_coverage_threshold=config["bamdash_min_coverage_threshold"],
+        min_base_quality=config["bamdash_min_base_quality"],
+        output_formats="html svg" if config["bamdash_export_svg"] else "html",
+        offline_flag="--offline" if config["bamdash_offline_mode"] else "--no-offline",
+        bed_tracks=lambda wildcards: (
             [ctx.samples_map[wildcards.sample].bed, ctx.get_amplicon_bed(wildcards)]
             if ctx.samples_map[wildcards.sample].is_trimmed
             else []
@@ -59,10 +59,11 @@ rule visualize_bam_bamdash:
     shell:
         """
         mkdir -p {output.bamdash_dir:q}
-        bamdash --bam {input.bam:q} -bs {params.bs} -c {params.coverage} -s {params.filetype} -q {params.quality} \
-            -p {params.prefix:q} -t {input.vcf:q} {params.add_track:q} {params.offline} --dump \
+        bamdash --bam {input.bam:q} -bs {params.bin_size} -c {params.min_coverage_threshold} \
+            -s {params.output_formats} -q {params.min_base_quality} \
+            -p {params.output_prefix:q} -t {input.vcf:q} {params.bed_tracks:q} {params.offline_flag} --dump \
             > {log.stdout:q} 2> {log.stderr:q}
-        cp {params.prefix:q}.html {output.html:q}
+        cp {params.output_prefix:q}.html {output.html:q}
         """
 
 
@@ -101,7 +102,7 @@ rule create_run_report:
         config_yaml=lambda wildcards: yaml.safe_dump(
             config, sort_keys=False, default_flow_style=False
         ).rstrip("\n"),
-        svg="--svg" if config.get("bamdash_static", True) else "--no-svg",
+        export_svg_flag="--svg" if config["bamdash_export_svg"] else "--no-svg",
         script=str(Path(workflow.basedir) / "scripts/report_summary.py"),
     threads: 1
     resources:
@@ -122,7 +123,7 @@ rule create_run_report:
             --respro-reports {output.respro_reports_txt:q} \
             --config {output.config_yaml:q} \
             --sample-sheet {input.sample_sheet:q} \
-            {params.svg} \
+            {params.export_svg_flag} \
             --output {output.html:q} \
             > {log.stdout:q} 2> {log.stderr:q}
         """

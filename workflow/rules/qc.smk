@@ -15,9 +15,9 @@ rule qc_trim:
         stdout=ctx.res_path("logs/{sample}/qc_trim.stdout.log"),
         stderr=ctx.res_path("logs/{sample}/qc_trim.stderr.log"),
     params:
-        min_quality=config.get("fastp_min_base_quality", 20),
-        min_length=config.get("fastp_min_read_length", 30),
-        extra=config.get("fastp_extra", ""),
+        min_base_quality=config["fastp_min_base_quality"],
+        min_read_length=config["fastp_min_read_length"],
+        extra_args=config["fastp_extra_args"],
     threads: 4
     resources:
         mem_mb=4096,
@@ -27,7 +27,7 @@ rule qc_trim:
         """
         fastp --thread {threads} -i {input.r1:q} -I {input.r2:q} -o {output.r1:q} -O {output.r2:q} \
             -h {output.html:q} -j {output.json:q} \
-            --qualified_quality_phred {params.min_quality} \
-            --length_required {params.min_length} --dont_eval_duplication \
-            {params.extra} > {log.stdout:q} 2> {log.stderr:q}
+            --qualified_quality_phred {params.min_base_quality} \
+            --length_required {params.min_read_length} --dont_eval_duplication \
+            {params.extra_args} > {log.stdout:q} 2> {log.stderr:q}
         """

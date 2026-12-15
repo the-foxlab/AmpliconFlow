@@ -1,9 +1,11 @@
 # Main Snakemake entrypoint for the AmpliconFlow viral NGS pipeline.
 
-configfile: "config/config.yaml"
-
 from pathlib import Path
 import sys
+from snakemake.utils import validate
+
+configfile: "config/config.yaml"
+validate(config, "schemas/config.schema.yaml")
 
 sys.path.insert(0, str(Path(workflow.basedir) / "scripts"))
 
