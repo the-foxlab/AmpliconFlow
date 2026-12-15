@@ -1,97 +1,136 @@
-"""Minimal Snakemake workflow lint, dry-run, and config schema-wiring checks."""
+"""Snakemake lint and JSON Schema configuration validation tests."""
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-SNAKEFILE_PATH = REPO_ROOT / "workflow" / "Snakefile"
-
-SNAKEMAKE_BIN = shutil.which("snakemake")
-requires_snakemake = pytest.mark.skipif(
-    SNAKEMAKE_BIN is None,
-    reason="snakemake executable not found on PATH",
-)
-
-
-def _run_snakemake(args: list[str], cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[str]:
-    """Execute Snakemake with the repository Snakefile and return the completed process."""
-
-    assert SNAKEMAKE_BIN is not None
-    cmd = [SNAKEMAKE_BIN, "--snakefile", str(SNAKEFILE_PATH), *args]
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
-
-
-@pytest.fixture
-def make_workflow_sample_sheet(tmp_path: Path):
-    """Create a synthetic multi-sample sheet (trimmed + untrimmed + respro) for Snakemake dry-runs."""
-
-    def _factory() -> Path:
-        fasta = tmp_path / "reference.fasta"
-        fasta.write_text(">ref_a\nACGTACGTACGT\n>ref_b\nTGCATGCATGCA\n", encoding="utf-8")
-
-        bed = tmp_path / "primers.bed"
-        bed.write_text(
-            "ref_a\t0\t4\tp1_LEFT\t1\t+\nref_a\t8\t12\tp1_RIGHT\t1\t-\n",
-            encoding="utf-8",
-        )
-
-        r1 = tmp_path / "sample_R1.fastq.gz"
-        r2 = tmp_path / "sample_R2.fastq.gz"
-        respro_db = tmp_path / "test.db"
-        r1.write_bytes(b"")
-        r2.write_bytes(b"")
-        respro_db.write_bytes(b"")
-
-        sheet = tmp_path / "samples.csv"
-        sheet.write_text(
-            "sample,reference_fasta,respro_db,bed,r1,r2\n"
-            f"s_trimmed,{fasta},{respro_db},{bed},{r1},{r2}\n"
-            f"s_untrimmed,{fasta},,,{r1},{r2}\n",
-            encoding="utf-8",
-        )
-        return sheet
-
-    return _factory
+from tests.workflow.conftest import requires_snakemake, run_snakemake
 
 
 @requires_snakemake
-def test_snakemake_lint_passes(tmp_path: Path, make_workflow_sample_sheet) -> None:
-    sheet = make_workflow_sample_sheet()
-    result = _run_snakemake(
-        ["--lint", "--config", f"sample_sheet={sheet}", f"results_dir={tmp_path / 'out'}"]
-    )
-    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+class TestWorkflowLint:
+    """Verify Snakemake's built-in linter passes cleanly on workflow/Snakefile."""
+
+    def test_snakemake_lint_exits_zero(self, make_synthetic_workflow_inputs) -> None:
+        inputs = make_synthetic_workflow_inputs(
+            [
+                {"sample": "s_trimmed", "bed": "bed_a", "respro_db": "respro_db"},
+                {"sample": "s_untrimmed"},
+            ]
+        )
+
+        result = run_snakemake(
+            [
+                "--lint",
+                "--config",
+                f"sample_sheet={inputs['sheet']}",
+                f"results_dir={inputs['results_dir']}",
+            ]
+        )
+
+        assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
 
 
 @requires_snakemake
-def test_snakemake_dry_run_passes_and_enforces_schema(
-    tmp_path: Path,
-    make_workflow_sample_sheet,
-) -> None:
-    sheet = make_workflow_sample_sheet()
-    ok = _run_snakemake(
-        [
-            "--dry-run",
-            "--config",
-            f"sample_sheet={sheet}",
-            f"results_dir={tmp_path / 'out'}",
-        ]
-    )
-    assert ok.returncode == 0, f"stdout:\n{ok.stdout}\nstderr:\n{ok.stderr}"
+class TestConfigSchemaValidation:
+    """Verify workflow/schemas/config.schema.yaml defaults, bounds, enums, and strict key checking."""
 
-    bad = _run_snakemake(
+    def test_minimal_configfile_populates_schema_defaults(
+        self,
+        tmp_path: Path,
+        make_synthetic_workflow_inputs,
+    ) -> None:
+        inputs = make_synthetic_workflow_inputs([{"sample": "s_min"}])
+        minimal_cfg = tmp_path / "minimal_config.yaml"
+        minimal_cfg.write_text(
+            f"sample_sheet: {inputs['sheet']}\nresults_dir: {inputs['results_dir']}\n",
+            encoding="utf-8",
+        )
+
+        result = run_snakemake(["--dry-run", "--configfile", str(minimal_cfg)])
+
+        assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+
+    @pytest.mark.parametrize(
+        "override",
         [
-            "--dry-run",
-            "--config",
-            f"sample_sheet={sheet}",
-            f"results_dir={tmp_path / 'out'}",
+            "bwa_T=30",
+            "res_dir=custom_out",
+            "samtools_filtering_post_mapping_q=15",
+            "cons_mpileup_d=0",
+            "lofreq_filter_v=20",
+            "bamdash_bs=10",
             "unknown_config_key=123",
-        ]
+        ],
+        ids=[
+            "legacy_bwa_T",
+            "legacy_res_dir",
+            "legacy_samtools_q",
+            "legacy_cons_mpileup_d",
+            "legacy_lofreq_v",
+            "legacy_bamdash_bs",
+            "unknown_key",
+        ],
     )
-    assert bad.returncode != 0
-    assert "Error validating config file" in (bad.stdout + bad.stderr)
+    def test_rejects_legacy_and_unknown_config_keys(
+        self,
+        make_synthetic_workflow_inputs,
+        override: str,
+    ) -> None:
+        inputs = make_synthetic_workflow_inputs([{"sample": "s_schema"}])
+
+        result = run_snakemake(
+            [
+                "--dry-run",
+                "--config",
+                f"sample_sheet={inputs['sheet']}",
+                f"results_dir={inputs['results_dir']}",
+                override,
+            ]
+        )
+
+        assert result.returncode != 0
+        assert "Error validating config file" in (result.stdout + result.stderr)
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            "mapping_min_mapq=-1",
+            "mapping_min_mapq=256",
+            "consensus_min_allele_frequency=1.5",
+            "bcftools_norm_sort_mode=invalid",
+            "bcftools_norm_ref_mismatch_action=z",
+            "fastp_min_read_length=0",
+            "bamdash_bin_size=0",
+        ],
+        ids=[
+            "negative_mapq",
+            "mapq_above_255",
+            "af_above_1",
+            "invalid_sort_mode",
+            "invalid_check_ref",
+            "zero_read_length",
+            "zero_bin_size",
+        ],
+    )
+    def test_rejects_out_of_bounds_and_invalid_enum_values(
+        self,
+        make_synthetic_workflow_inputs,
+        override: str,
+    ) -> None:
+        inputs = make_synthetic_workflow_inputs([{"sample": "s_bounds"}])
+
+        result = run_snakemake(
+            [
+                "--dry-run",
+                "--config",
+                f"sample_sheet={inputs['sheet']}",
+                f"results_dir={inputs['results_dir']}",
+                override,
+            ]
+        )
+
+        assert result.returncode != 0
+        assert "Error validating config file" in (result.stdout + result.stderr)
