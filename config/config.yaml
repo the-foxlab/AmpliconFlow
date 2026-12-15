@@ -3,7 +3,7 @@
 # Optional sample sheet columns:
 # bed, respro_db
 sample_sheet: example_sample_sheet.csv
-res_dir: /path/to/results_directory
+res_dir: results
 
 # fastp parameters
 fastp_min_base_quality: 20
@@ -35,6 +35,7 @@ cons_mpileup_d: 0 # max per-file depth for mpileup
 cons_mpileup_Q: 0 # minimum base quality for mpileup
 cons_ivar_min_variant_quality: 30 # Phred score
 cons_ivar_min_consensus_frequency: 0.75
+cons_ivar_min_insertion_frequency: 0.75
 cons_ivar_min_depth: 20
 
 # ivar variant calling parameters

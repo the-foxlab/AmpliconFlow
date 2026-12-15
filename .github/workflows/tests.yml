@@ -5,7 +5,8 @@ on:
     branches:
       - main
     paths:
-      - "scripts/**"
+      - "workflow/scripts/**"
+      - "tests/**"
       - "requirements_pytest.txt"
       - ".github/workflows/tests.yml"
   workflow_dispatch:

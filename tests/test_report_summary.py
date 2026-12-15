@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from scripts.report_summary import load_stats, main, read_tsv, render_report
+from workflow.scripts.report_summary import load_stats, main, read_tsv, render_report
 
 STATS = "mapped\t181\nmean coverage\t12\n% recovery >= 10x\t97\n"
 BED = "start\tstop\tname\tmean coverage\t% recovery >= 10x\n1\t9\tamp_1\t5\t80\n"

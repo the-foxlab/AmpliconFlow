@@ -1,0 +1,45 @@
+# Main Snakemake entrypoint for the AmpliconFlow viral NGS pipeline.
+
+configfile: "config/config.yaml"
+
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(workflow.basedir) / "scripts"))
+
+from snakefile_helpers import WorkflowContext, build_wildcard_regex
+
+ctx = WorkflowContext.from_config(config)
+
+# Restrict wildcards to valid values to prevent delimiter ambiguity across multi-wildcard rules.
+wildcard_constraints:
+    sample=build_wildcard_regex(ctx.samples),
+    reference=build_wildcard_regex(ctx.all_references),
+    ref_type="masked|unmasked",
+    ref_id=build_wildcard_regex(ctx.ref_id_to_files.keys()),
+
+
+rule all:
+    """Request final per-sample BAMs, consensus FASTAs, VCFs, TSVs, plots, optional ResPro reports, 
+    and the aggregated run summary."""
+    input:
+        [ctx.res_path(f"{sample}/{sample}_plot.html") for sample in ctx.samples],
+        [ctx.res_path(f"{sample}/{sample}.bam") for sample in ctx.samples],
+        [ctx.res_path(f"{sample}/{sample}.consensus.fasta") for sample in ctx.samples],
+        [ctx.res_path(f"{sample}/{sample}.vcf") for sample in ctx.samples],
+        [
+            ctx.res_path(f"{sample}/{sample}.respro.html")
+            for sample in ctx.samples
+            if ctx.samples_map[sample].has_respro_db
+        ],
+        [ctx.res_path(f"{sample}/{sample}_variants.tsv") for sample in ctx.samples],
+        ctx.res_path("report_summary.html"),
+
+
+include: "rules/reference.smk"
+include: "rules/qc.smk"
+include: "rules/mapping.smk"
+include: "rules/consensus.smk"
+include: "rules/variants.smk"
+include: "rules/annotation.smk"
+include: "rules/reporting.smk"

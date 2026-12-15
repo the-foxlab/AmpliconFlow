@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.primers_to_amplicons import (
+from workflow.scripts.primers_to_amplicons import (
 	read_primer_bed,
 	build_amplicons,
 	convert_primer_bed,

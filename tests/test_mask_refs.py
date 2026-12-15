@@ -5,7 +5,7 @@ import pytest
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
-from scripts.mask_refs import (
+from workflow.scripts.mask_refs import (
 	Primer,
 	mask_fasta_beginnings,
 	prepare_fastas,
