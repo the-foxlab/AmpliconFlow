@@ -124,16 +124,9 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, Sample]:
 
     with open(sample_sheet, newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle, delimiter=",")
-        if not reader.fieldnames:
+        reader.fieldnames = [col.strip() for col in (reader.fieldnames or [])]
+        if not required_columns.issubset(reader.fieldnames):
             raise ValueError("sample_sheet must contain columns: sample, reference_fasta, r1, r2")
-
-        reader.fieldnames = [col.strip() for col in reader.fieldnames]
-        columns = set(reader.fieldnames)
-        if not required_columns.issubset(columns):
-            raise ValueError("sample_sheet must contain columns: sample, reference_fasta, r1, r2")
-
-        has_bed_column = "bed" in columns
-        has_respro_db_column = "respro_db" in columns
 
         for raw_row in reader:
             row = {
@@ -148,8 +141,8 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, Sample]:
             reference_fasta = row.get("reference_fasta", "")
             r1 = row.get("r1", "")
             r2 = row.get("r2", "")
-            bed = row.get("bed", "") if has_bed_column else ""
-            respro_db = row.get("respro_db", "") if has_respro_db_column else ""
+            bed = "" if is_missing(row.get("bed")) else row["bed"]
+            respro_db = "" if is_missing(row.get("respro_db")) else row["respro_db"]
 
             if is_missing(reference_fasta) or is_missing(r1) or is_missing(r2):
                 raise ValueError(f"Sample '{sample}' has missing reference_fasta, r1 or r2 in sample_sheet")
@@ -159,7 +152,7 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, Sample]:
 
             reference_names = read_fasta_names(reference_fasta)
             bed_names: list[str] = []
-            if not is_missing(bed):
+            if bed:
                 bed_names = read_bed_names(bed)
                 unknown_bed_names = sorted(set(bed_names) - set(reference_names))
                 if unknown_bed_names:
@@ -167,19 +160,15 @@ def load_samples_from_sheet(sample_sheet: str) -> dict[str, Sample]:
                         f"BED file for sample '{sample}' contains references not present in FASTA: {unknown_bed_names}"
                     )
 
-            effective_references = bed_names if bed_names else reference_names
-            if not effective_references:
-                raise ValueError(f"Sample '{sample}' has no usable references after FASTA/BED parsing")
-
             samples[sample] = Sample(
                 name=sample,
                 reference_fasta=reference_fasta,
-                bed="" if is_missing(bed) else bed,
-                respro_db="" if is_missing(respro_db) else respro_db,
+                bed=bed,
+                respro_db=respro_db,
                 r1=r1,
                 r2=r2,
-                references=tuple(effective_references),
-                reference_hash=hashfile([reference_fasta]) if is_missing(bed) else hashfile([reference_fasta, bed]),
+                references=tuple(bed_names or reference_names),
+                reference_hash=hashfile([reference_fasta, bed] if bed else [reference_fasta]),
             )
 
     if not samples:
