@@ -36,7 +36,7 @@ workflow/
   schemas/
     config.schema.yaml        # JSON Schema (Draft 2020-12) validating all config parameters
   envs/                       # Per-rule Conda environment definitions (conda-forge/bioconda/nodefaults)
-tests/                        # Unit tests for pipeline scripts
+tests/                        # Test suite: unit/, workflow/ (DAG/schema/lint), integration/ + viral fixture
 ```
 
 ## Current pipeline behavior
@@ -165,9 +165,24 @@ snakemake --snakefile workflow/Snakefile --cores 60 --use-conda --verbose --cond
 
 # Keeping all temporary files (useful for debugging)
 snakemake --snakefile workflow/Snakefile --cores 60 --use-conda --verbose --conda-frontend conda --notemp
+```
 
-# Run unit tests
-pytest tests/ -v
+## Testing
+
+AmpliconFlow ships with a pytest suite covering Python script unit tests, Snakemake DAG/schema/lint workflow tests, and an end-to-end integration smoke test on a host-scrubbed HSV-1 UL23/UL30 fixture. See [`tests/README.md`](tests/README.md) for full details, fixture scrubbing provenance, CI triggers, and the test-extension checklist.
+
+```bash
+# Unit + workflow fast checks (default; excludes integration tests)
+pytest -v
+
+# Unit tests only (scripts & helpers; no Snakemake or conda required)
+pytest tests/unit/ -v
+
+# Workflow tests only (Snakemake DAG, config schema, and lint checks)
+pytest tests/workflow/ -v
+
+# End-to-end integration smoke test (reuses .snakemake/conda by default)
+pytest -m integration --conda-prefix .snakemake/conda -v
 ```
 
 ## DAG

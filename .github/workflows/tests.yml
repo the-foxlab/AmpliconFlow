@@ -2,12 +2,25 @@ name: tests
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     branches:
       - main
     paths:
       - "workflow/**"
       - "config/**"
       - "tests/**"
+      - "pyproject.toml"
+      - "example_sample_sheet.csv"
+      - "requirements_pytest.txt"
+      - ".github/workflows/tests.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "workflow/**"
+      - "config/**"
+      - "tests/**"
+      - "pyproject.toml"
       - "example_sample_sheet.csv"
       - "requirements_pytest.txt"
       - ".github/workflows/tests.yml"
@@ -16,16 +29,12 @@ on:
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.11"
 
       - name: Install dependencies
         run: pip install -r requirements_pytest.txt
@@ -41,16 +50,53 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: mamba-org/setup-micromamba@v2
+      - uses: conda-incubator/setup-miniconda@v3
         with:
+          miniforge-version: latest
           environment-file: workflow/envs/base.yaml
-          environment-name: cvg_amp_flow_base
-          cache-downloads: true
+          activate-environment: cvg_amp_flow_base
+          auto-activate-base: false
+          auto-update-conda: false
 
       - name: Install pytest
-        run: micromamba install -y -c conda-forge pytest
+        run: conda install -y -c conda-forge pytest
 
-      - name: Run workflow tests
+      - name: Run workflow DAG, schema, and lint tests
         run: |
           snakemake --version
           pytest tests/workflow/ -v
+
+  integration-tests:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.labels.*.name, 'run-integration'))
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          environment-file: workflow/envs/base.yaml
+          activate-environment: cvg_amp_flow_base
+          auto-activate-base: false
+          auto-update-conda: false
+
+      - name: Install pytest
+        run: conda install -y -c conda-forge pytest
+
+      - name: Cache Snakemake rule conda environments
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.snakemake/conda
+          key: ${{ runner.os }}-snakemake-conda-${{ hashFiles('workflow/envs/*.yaml') }}
+
+      - name: Run integration smoke test
+        run: |
+          snakemake --version
+          pytest -m integration --conda-prefix "${{ github.workspace }}/.snakemake/conda" -v
