@@ -1,10 +1,11 @@
-"""End-to-end Snakemake integration smoke test on the scrubbed HSV-1 fixture."""
+"""End-to-end Snakemake integration tests on the scrubbed HSV-1 fixture."""
 
 from __future__ import annotations
 
 import csv
 import json
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -13,23 +14,47 @@ from pathlib import Path
 import pytest
 from Bio import SeqIO
 
+from workflow.scripts.snakefile_helpers import build_ref_id
+
 pytestmark = pytest.mark.integration
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SNAKEFILE_PATH = REPO_ROOT / "workflow" / "Snakefile"
-VIRAL_FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "viral"
+VIRAL_FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "viral"
+EXPECTED_OUTPUT_DIR = VIRAL_FIXTURE_DIR / "expected"
+FIXTURE_FASTA = VIRAL_FIXTURE_DIR / "HSV_1_UL23_UL30.fasta"
+FIXTURE_BED = VIRAL_FIXTURE_DIR / "HSV_1_UL23_UL30.bed"
+FIXTURE_R1 = VIRAL_FIXTURE_DIR / "hsv1_test_R1.fastq.gz"
+FIXTURE_R2 = VIRAL_FIXTURE_DIR / "hsv1_test_R2.fastq.gz"
+
 EXPECTED_CONTIGS = ("HSV_1_UL23", "HSV_1_UL30")
 EXPECTED_TSV_HEADER = ["CHROM", "POS", "REF", "ALT", "FILTER", "DP", "AF"]
 SAMPLES = ("sample_trimmed", "sample_untrimmed")
+INDEX_SUFFIXES = (".fai", ".amb", ".ann", ".bwt", ".pac", ".sa")
+CONSENSUS_MIN_DEPTH = 20
+CONSENSUS_MIN_AF = 0.75
+CIGAR_REF_RE = re.compile(r"(\d+)([MDN=X])")
+
+
+@dataclass(frozen=True)
+class PrimerInterval:
+    """Single primer coordinate entry from the amplicon BED file."""
+
+    contig: str
+    start: int
+    end: int
+    name: str
+    strand: str
 
 
 @dataclass(frozen=True)
 class PipelineRunResult:
-    """Paths and tools from a completed end-to-end integration run."""
+    """Paths and tools from a completed --notemp end-to-end integration run."""
 
     results_dir: Path
-    reference_lengths: dict[str, int]
     samtools_bin: Path
+    masked_ref_id: str
+    unmasked_ref_id: str
 
 
 def _find_snakemake_conda_env(conda_prefix: Path, env_yaml: Path) -> Path | None:
@@ -62,15 +87,10 @@ def _run_checked(cmd: list[str], cwd: Path, label: str) -> subprocess.CompletedP
 
 def _write_smoke_sample_sheet(sheet_path: Path, respro_db: Path) -> None:
     """Write the 2-sample HSV-1 smoke sheet (trimmed+respro and untrimmed without respro)."""
-    fasta = VIRAL_FIXTURE_DIR / "HSV_1_UL23_UL30.fasta"
-    bed = VIRAL_FIXTURE_DIR / "HSV_1_UL23_UL30.bed"
-    r1 = VIRAL_FIXTURE_DIR / "hsv1_test_R1.fastq.gz"
-    r2 = VIRAL_FIXTURE_DIR / "hsv1_test_R2.fastq.gz"
-
     sheet_path.write_text(
         "sample,reference_fasta,respro_db,bed,r1,r2\n"
-        f"sample_trimmed,{fasta},{respro_db},{bed},{r1},{r2}\n"
-        f"sample_untrimmed,{fasta},,,{r1},{r2}\n",
+        f"sample_trimmed,{FIXTURE_FASTA},{respro_db},{FIXTURE_BED},{FIXTURE_R1},{FIXTURE_R2}\n"
+        f"sample_untrimmed,{FIXTURE_FASTA},,,{FIXTURE_R1},{FIXTURE_R2}\n",
         encoding="utf-8",
     )
 
@@ -89,7 +109,6 @@ def _prepare_respro_db(
     respro_env = _find_snakemake_conda_env(conda_prefix, respro_env_yaml)
 
     if respro_env is None:
-        # Let Snakemake create all workflow conda environments under conda_prefix once.
         placeholder_db = work_dir / "placeholder.db"
         placeholder_db.write_bytes(b"")
         bootstrap_sheet = work_dir / "bootstrap_samples.csv"
@@ -138,11 +157,23 @@ def _prepare_respro_db(
     return db_path
 
 
-def _parse_vcf(vcf_path: Path) -> tuple[list[str], str, list[dict[str, str]]]:
-    """Parse VCF header lines, column header line, and variant record dictionaries."""
+def _assert_non_empty_files(root: Path, rel_paths: list[str]) -> None:
+    """Assert every expected relative file exists under root and has non-zero size."""
+    missing = [rel for rel in rel_paths if not (root / rel).is_file()]
+    empty = [rel for rel in rel_paths if (root / rel).is_file() and (root / rel).stat().st_size == 0]
+    assert not missing, f"Missing expected pipeline outputs: {missing}"
+    assert not empty, f"Empty expected pipeline outputs: {empty}"
+
+
+def _normalize_variant_row(row: list[str]) -> tuple[str, int, str, str, str, int, float]:
+    """Normalize a [CHROM, POS, REF, ALT, FILTER, DP, AF] row for exact VCF-to-TSV comparison."""
+    return (row[0], int(row[1]), row[2], row[3], row[4], int(row[5]), float(row[6]))
+
+
+def _parse_vcf_rows(vcf_path: Path) -> tuple[list[str], list[tuple[str, int, str, str, str, int, float]]]:
+    """Return VCF meta-header lines and normalized (CHROM, POS, REF, ALT, FILTER, DP, AF) rows."""
     meta_lines: list[str] = []
-    col_header = ""
-    records: list[dict[str, str]] = []
+    rows: list[tuple[str, int, str, str, str, int, float]] = []
     with vcf_path.open(encoding="utf-8") as handle:
         for raw_line in handle:
             line = raw_line.rstrip("\n")
@@ -151,33 +182,85 @@ def _parse_vcf(vcf_path: Path) -> tuple[list[str], str, list[dict[str, str]]]:
             if line.startswith("##"):
                 meta_lines.append(line)
             elif line.startswith("#CHROM"):
-                col_header = line
+                continue
             else:
                 fields = line.split("\t")
-                assert len(fields) >= 8, f"Malformed VCF row in {vcf_path}: {line!r}"
-                records.append(
-                    {
-                        "CHROM": fields[0],
-                        "POS": fields[1],
-                        "ID": fields[2],
-                        "REF": fields[3],
-                        "ALT": fields[4],
-                        "QUAL": fields[5],
-                        "FILTER": fields[6],
-                        "INFO": fields[7],
-                    }
+                info = dict(
+                    token.split("=", 1) for token in fields[7].split(";") if "=" in token
                 )
-    return meta_lines, col_header, records
+                rows.append(
+                    _normalize_variant_row(
+                        [fields[0], fields[1], fields[3], fields[4], fields[6], info["DP"], info["AF"]]
+                    )
+                )
+    return meta_lines, rows
 
 
-def _parse_info_map(info_field: str) -> dict[str, str]:
-    """Parse key=value pairs from a VCF INFO column."""
-    parsed: dict[str, str] = {}
-    for token in info_field.split(";"):
-        if "=" in token:
-            key, value = token.split("=", 1)
-            parsed[key] = value
-    return parsed
+def _read_primers(bed_path: Path) -> list[PrimerInterval]:
+    """Parse 6-column primer BED entries."""
+    primers: list[PrimerInterval] = []
+    for line in bed_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith(("#", "track", "browser")):
+            continue
+        contig, start, end, name, _pool, strand = line.split("\t")[:6]
+        primers.append(PrimerInterval(contig, int(start), int(end), name, strand))
+    return primers
+
+
+def _bam_depth_by_position(samtools_bin: Path, bam_path: Path) -> dict[str, dict[int, int]]:
+    """Compute 1-based per-position total depth across all reference bases via samtools depth."""
+    proc = _run_checked(
+        [str(samtools_bin), "depth", "-aa", "-d", "0", "-Q", "0", "-q", "0", str(bam_path)],
+        cwd=bam_path.parent,
+        label=f"samtools depth {bam_path.name}",
+    )
+    depths: dict[str, dict[int, int]] = {}
+    for line in proc.stdout.splitlines():
+        contig, pos_str, depth_str = line.split("\t")
+        depths.setdefault(contig, {})[int(pos_str)] = int(depth_str)
+    return depths
+
+
+def _count_strand_matched_primer_ends(
+    samtools_bin: Path,
+    bam_path: Path,
+    primers: list[PrimerInterval],
+) -> tuple[int, int]:
+    """Count primary forward reads starting in '+' primers and reverse reads ending in '-' primers."""
+    proc = _run_checked(
+        [str(samtools_bin), "view", "-F", "2308", str(bam_path)],
+        cwd=bam_path.parent,
+        label=f"samtools view {bam_path.name}",
+    )
+    primers_by_contig: dict[str, list[PrimerInterval]] = {}
+    for primer in primers:
+        primers_by_contig.setdefault(primer.contig, []).append(primer)
+
+    fwd_in_left = 0
+    rev_in_right = 0
+    for line in proc.stdout.splitlines():
+        cols = line.split("\t")
+        is_rev = bool(int(cols[1]) & 16)
+        pos0 = int(cols[3]) - 1
+        ref_len = sum(int(length) for length, _ in CIGAR_REF_RE.findall(cols[5]))
+        end0 = pos0 + ref_len
+        for primer in primers_by_contig.get(cols[2], ()):
+            if not is_rev and primer.strand == "+" and primer.start <= pos0 < primer.end:
+                fwd_in_left += 1
+            elif is_rev and primer.strand == "-" and primer.start < end0 <= primer.end:
+                rev_in_right += 1
+    return fwd_in_left, rev_in_right
+
+
+def _load_consensus_by_contig(consensus_path: Path) -> dict[str, str]:
+    """Load consensus FASTA records keyed by canonical HSV-1 contig name."""
+    seqs: dict[str, str] = {}
+    for rec in SeqIO.parse(str(consensus_path), "fasta"):
+        for contig in EXPECTED_CONTIGS:
+            if contig in rec.id:
+                seqs[contig] = str(rec.seq).upper()
+    assert set(seqs.keys()) == set(EXPECTED_CONTIGS)
+    return seqs
 
 
 @pytest.fixture(scope="module")
@@ -185,7 +268,7 @@ def pipeline_run(
     request: pytest.FixtureRequest,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> PipelineRunResult:
-    """Execute the complete AmpliconFlow pipeline once on the scrubbed HSV-1 fixture."""
+    """Execute the complete AmpliconFlow pipeline once with --notemp on the scrubbed HSV-1 fixture."""
     snakemake_bin = shutil.which("snakemake")
     if snakemake_bin is None:
         pytest.fail("snakemake executable not found on PATH; activate workflow/envs/base.yaml")
@@ -221,6 +304,7 @@ def pipeline_run(
             "--use-conda",
             "--conda-prefix",
             str(conda_prefix),
+            "--notemp",
             "--cores",
             cores,
             "--config",
@@ -236,176 +320,267 @@ def pipeline_run(
     samtools_bin = aln_env / "bin" / "samtools"
     assert samtools_bin.is_file(), f"Missing samtools binary in {aln_env}"
 
-    ref_fasta = VIRAL_FIXTURE_DIR / "HSV_1_UL23_UL30.fasta"
-    reference_lengths = {rec.id: len(rec.seq) for rec in SeqIO.parse(str(ref_fasta), "fasta")}
-    assert set(reference_lengths.keys()) == set(EXPECTED_CONTIGS)
-
     return PipelineRunResult(
         results_dir=results_dir,
-        reference_lengths=reference_lengths,
         samtools_bin=samtools_bin,
+        masked_ref_id=build_ref_id(str(FIXTURE_FASTA), str(FIXTURE_BED)),
+        unmasked_ref_id=build_ref_id(str(FIXTURE_FASTA)),
     )
 
 
-class TestEndToEndViralPipeline:
-    """Validate semantic correctness of every output stage from the HSV-1 smoke run."""
+class TestPipelineOutputsPresent:
+    """Verify every expected final and temp() intermediate file is created and non-empty."""
+
+    def test_reference_and_run_level_outputs_are_present_and_non_empty(
+        self,
+        pipeline_run: PipelineRunResult,
+    ) -> None:
+        expected = [
+            f"references/{pipeline_run.masked_ref_id}/{pipeline_run.masked_ref_id}.masked.fasta",
+            *[
+                f"references/{pipeline_run.masked_ref_id}/{pipeline_run.masked_ref_id}.masked.fasta{suffix}"
+                for suffix in INDEX_SUFFIXES
+            ],
+            f"references/{pipeline_run.unmasked_ref_id}/{pipeline_run.unmasked_ref_id}.unmasked.fasta",
+            *[
+                f"references/{pipeline_run.unmasked_ref_id}/{pipeline_run.unmasked_ref_id}.unmasked.fasta{suffix}"
+                for suffix in INDEX_SUFFIXES
+            ],
+            "bamdash_dirs.txt",
+            "references.txt",
+            "variants.txt",
+            "respro_reports.txt",
+            "report_config.yaml",
+            "report_summary.html",
+        ]
+        _assert_non_empty_files(pipeline_run.results_dir, expected)
 
     @pytest.mark.parametrize("sample", SAMPLES)
-    def test_indexed_bam_has_mapped_reads_on_both_hsv1_contigs(
+    def test_per_sample_final_and_temp_outputs_are_present_and_non_empty(
         self,
         pipeline_run: PipelineRunResult,
         sample: str,
     ) -> None:
-        bam = pipeline_run.results_dir / sample / f"{sample}.bam"
-        bai = pipeline_run.results_dir / sample / f"{sample}.bam.bai"
-        assert bam.is_file() and bam.stat().st_size > 0
-        assert bai.is_file() and bai.stat().st_size > 0
+        expected = [
+            # QC temps + final
+            f"{sample}/qc/{sample}_R1.fastq.gz",
+            f"{sample}/qc/{sample}_R2.fastq.gz",
+            f"{sample}/qc/{sample}.json",
+            f"{sample}/{sample}.fastp.html",
+            # Mapping temps + final
+            f"{sample}/mapping/{sample}.sorted.bam",
+            f"{sample}/mapping/{sample}.sorted.filtered.bam",
+            f"{sample}/mapping/{sample}.sorted.filtered.bam.bai",
+            f"{sample}/{sample}.bam",
+            f"{sample}/{sample}.bam.bai",
+            # Consensus + variant finals
+            f"{sample}/{sample}.consensus.fasta",
+            f"{sample}/{sample}.vcf",
+            f"{sample}/{sample}_variants.tsv",
+            # BAMdash temp dir outputs + final
+            f"{sample}/.bamdash/{sample}_plot.html",
+            f"{sample}/{sample}_plot.html",
+        ]
+        for ref in EXPECTED_CONTIGS:
+            expected.extend(
+                [
+                    f"{sample}/mapping/{sample}_{ref}.sorted.filtered.bam",
+                    f"{sample}/mapping/{sample}_{ref}.sorted.filtered.bam.bai",
+                    f"{sample}/consensus/{sample}_{ref}_consensus.fa",
+                    f"{sample}/consensus/{sample}_{ref}_consensus.qual.txt",
+                    f"{sample}/variants/{sample}_{ref}_temp_ref_file.fasta",
+                    f"{sample}/variants/{sample}_{ref}_temp_ref_file.fasta.fai",
+                    f"{sample}/variants/{sample}_{ref}.ivar.tsv",
+                    f"{sample}/variants/{sample}_{ref}.ivar.vcf",
+                    f"{sample}/variants/{sample}_{ref}.ivar.lofreq_filtered.vcf",
+                    f"{sample}/variants/{sample}_{ref}.ivar.lofreq_filtered.vcf.gz",
+                    f"{sample}/variants/{sample}_{ref}.ivar.lofreq_filtered.vcf.gz.csi",
+                    f"{sample}/variants/{sample}_{ref}.ivar.lofreq_filtered.normalized.vcf.gz",
+                    f"{sample}/variants/{sample}_{ref}.ivar.lofreq_filtered.normalized.vcf.gz.tbi",
+                    f"{sample}/.bamdash/{sample}_plot_{ref}.svg",
+                    f"{sample}/.bamdash/{sample}_plot_{ref}_bam_stats.tabular",
+                    f"{sample}/.bamdash/{sample}_plot_{ref}_vcf_data_0.tabular",
+                ]
+            )
+        _assert_non_empty_files(pipeline_run.results_dir, expected)
 
-        proc = _run_checked(
-            [str(pipeline_run.samtools_bin), "idxstats", str(bam)],
-            cwd=pipeline_run.results_dir,
-            label=f"samtools idxstats {sample}",
-        )
-        mapped_by_contig: dict[str, int] = {}
-        unmapped_total = 0
-        for line in proc.stdout.splitlines():
-            contig, _length, mapped, unmapped = line.split("\t")
-            unmapped_total += int(unmapped)
-            if contig != "*":
-                mapped_by_contig[contig] = int(mapped)
+    def test_branch_specific_outputs_present_for_trimmed_and_absent_for_untrimmed(
+        self,
+        pipeline_run: PipelineRunResult,
+    ) -> None:
+        trimmed_only = [
+            "sample_trimmed/sample_trimmed.amplicons.bed",
+            "sample_trimmed/sample_trimmed.respro.html",
+            "sample_trimmed/sample_trimmed.respro.report.pdf",
+            "sample_trimmed/sample_trimmed.respro.results.json",
+            "sample_trimmed/sample_trimmed.respro.results.tsv",
+        ]
+        for ref in EXPECTED_CONTIGS:
+            trimmed_only.extend(
+                [
+                    f"sample_trimmed/mapping/sample_trimmed_{ref}.temp.bam",
+                    f"sample_trimmed/mapping/sample_trimmed_{ref}.sorted.filtered.trimmed.bam",
+                    f"sample_trimmed/mapping/sample_trimmed_{ref}.sorted.filtered.trimmed.bam.bai",
+                    f"sample_trimmed/.bamdash/sample_trimmed_plot_{ref}_bed_data_0.tabular",
+                    f"sample_trimmed/.bamdash/sample_trimmed_plot_{ref}_bed_data_1.tabular",
+                ]
+            )
+        _assert_non_empty_files(pipeline_run.results_dir, trimmed_only)
 
-        assert set(mapped_by_contig.keys()) == set(EXPECTED_CONTIGS)
-        assert mapped_by_contig["HSV_1_UL23"] > 1000
-        assert mapped_by_contig["HSV_1_UL30"] > 1000
-        assert unmapped_total == 0
+        respro_pdf = pipeline_run.results_dir / "sample_trimmed/sample_trimmed.respro.report.pdf"
+        assert respro_pdf.read_bytes().startswith(b"%PDF-")
+
+        untrimmed_dir = pipeline_run.results_dir / "sample_untrimmed"
+        assert list(untrimmed_dir.glob("*.respro*")) == []
+        assert list(untrimmed_dir.glob("*.amplicons.bed")) == []
+        assert list((untrimmed_dir / "mapping").glob("*.trimmed.bam*")) == []
+
+
+class TestPipelineOutputCorrectness:
+    """Verify exact variant/consensus stability, primer trimming, low-coverage masking, and variant reflection."""
 
     @pytest.mark.parametrize("sample", SAMPLES)
-    def test_consensus_fasta_has_expected_contigs_lengths_and_high_recovery(
+    def test_final_variants_match_expected_exactly(
+        self,
+        pipeline_run: PipelineRunResult,
+        sample: str,
+    ) -> None:
+        tsv_path = pipeline_run.results_dir / sample / f"{sample}_variants.tsv"
+        expected_tsv = EXPECTED_OUTPUT_DIR / f"{sample}_variants.tsv"
+        assert tsv_path.read_text(encoding="utf-8") == expected_tsv.read_text(encoding="utf-8")
+
+        vcf_path = pipeline_run.results_dir / sample / f"{sample}.vcf"
+        meta_lines, vcf_rows = _parse_vcf_rows(vcf_path)
+        assert any(line.startswith("##fileformat=VCFv4.2") for line in meta_lines)
+
+        with tsv_path.open(encoding="utf-8", newline="") as handle:
+            tsv_rows = list(csv.reader(handle, delimiter="\t"))
+        assert tsv_rows[0] == EXPECTED_TSV_HEADER
+        assert vcf_rows == [_normalize_variant_row(row) for row in tsv_rows[1:]]
+
+    def test_bam_alignments_are_trimmed_at_primer_positions(
+        self,
+        pipeline_run: PipelineRunResult,
+    ) -> None:
+        primers = _read_primers(FIXTURE_BED)
+        trimmed_bam = pipeline_run.results_dir / "sample_trimmed/sample_trimmed.bam"
+        untrimmed_bam = pipeline_run.results_dir / "sample_untrimmed/sample_untrimmed.bam"
+
+        # No unmapped reads in either final BAM.
+        for bam in (trimmed_bam, untrimmed_bam):
+            idxstats = _run_checked(
+                [str(pipeline_run.samtools_bin), "idxstats", str(bam)],
+                cwd=pipeline_run.results_dir,
+                label=f"samtools idxstats {bam.name}",
+            )
+            unmapped_total = sum(int(line.split("\t")[3]) for line in idxstats.stdout.splitlines())
+            assert unmapped_total == 0
+
+        trimmed_depths = _bam_depth_by_position(pipeline_run.samtools_bin, trimmed_bam)
+        untrimmed_depths = _bam_depth_by_position(pipeline_run.samtools_bin, untrimmed_bam)
+
+        # Outer primers are completely trimmed/masked to zero depth in sample_trimmed, covered in sample_untrimmed.
+        outer_primer_names = {"UL23_0_LEFT", "UL23_3_RIGHT", "UL30_0_LEFT", "UL30_9_RIGHT"}
+        for primer in primers:
+            tr_vals = [trimmed_depths[primer.contig][pos] for pos in range(primer.start + 1, primer.end + 1)]
+            un_vals = [untrimmed_depths[primer.contig][pos] for pos in range(primer.start + 1, primer.end + 1)]
+            assert sum(tr_vals) < sum(un_vals), (
+                f"Expected lower trimmed depth across primer {primer.name}: "
+                f"trimmed={sum(tr_vals)} vs untrimmed={sum(un_vals)}"
+            )
+            if primer.name in outer_primer_names:
+                assert max(tr_vals) == 0, f"Outer primer {primer.name} not trimmed to 0 depth"
+                assert min(un_vals) > 0, f"Expected untrimmed coverage across outer primer {primer.name}"
+
+        # No primary read ends remain untrimmed inside matching-strand primer coordinates.
+        tr_fwd, tr_rev = _count_strand_matched_primer_ends(pipeline_run.samtools_bin, trimmed_bam, primers)
+        un_fwd, un_rev = _count_strand_matched_primer_ends(pipeline_run.samtools_bin, untrimmed_bam, primers)
+        assert tr_fwd == 0 and tr_rev == 0, (
+            f"Untrimmed primer ends remain in sample_trimmed.bam: fwd={tr_fwd}, rev={tr_rev}"
+        )
+        assert un_fwd > 0 and un_rev > 0
+
+    @pytest.mark.parametrize("sample", SAMPLES)
+    def test_consensus_matches_expected_exactly(
         self,
         pipeline_run: PipelineRunResult,
         sample: str,
     ) -> None:
         consensus_path = pipeline_run.results_dir / sample / f"{sample}.consensus.fasta"
-        assert consensus_path.is_file() and consensus_path.stat().st_size > 0
-
-        records = list(SeqIO.parse(str(consensus_path), "fasta"))
-        assert len(records) == len(EXPECTED_CONTIGS)
-
-        matched_contigs: dict[str, str] = {}
-        for rec in records:
-            for contig in EXPECTED_CONTIGS:
-                if contig in rec.id:
-                    matched_contigs[contig] = str(rec.seq).upper()
-
-        assert set(matched_contigs.keys()) == set(EXPECTED_CONTIGS)
-
-        # Tolerance: allow small consensus length delta (<=20 bp) for genuine viral indels.
-        for contig, seq in matched_contigs.items():
-            ref_len = pipeline_run.reference_lengths[contig]
-            assert abs(len(seq) - ref_len) <= 20, (
-                f"{sample} {contig}: consensus len {len(seq)} vs ref len {ref_len}"
-            )
-            non_n_fraction = sum(base != "N" for base in seq) / len(seq)
-            min_expected = 0.90 if contig == "HSV_1_UL23" else 0.75
-            assert non_n_fraction >= min_expected, (
-                f"{sample} {contig}: non-N fraction {non_n_fraction:.3f} < {min_expected}"
-            )
+        expected_consensus = EXPECTED_OUTPUT_DIR / f"{sample}.consensus.fasta"
+        assert consensus_path.read_text(encoding="utf-8") == expected_consensus.read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("sample", SAMPLES)
-    def test_merged_vcf_has_valid_headers_snps_and_indels_meeting_thresholds(
+    def test_consensus_masks_low_coverage_and_incorporates_called_variants(
         self,
         pipeline_run: PipelineRunResult,
         sample: str,
     ) -> None:
-        vcf_path = pipeline_run.results_dir / sample / f"{sample}.vcf"
-        assert vcf_path.is_file() and vcf_path.stat().st_size > 0
-
-        meta_lines, col_header, records = _parse_vcf(vcf_path)
-        assert any(line.startswith("##fileformat=VCFv4.2") for line in meta_lines)
-        assert col_header.startswith("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO")
-        assert len(records) > 0
-
-        contigs_seen = {rec["CHROM"] for rec in records}
-        assert contigs_seen == set(EXPECTED_CONTIGS)
-
-        snps = [rec for rec in records if len(rec["REF"]) == 1 and len(rec["ALT"]) == 1]
-        indels = [rec for rec in records if len(rec["REF"]) != len(rec["ALT"])]
-        assert len(snps) >= 5, f"Expected >=5 SNPs in {sample}, got {len(snps)}"
-        assert len(indels) >= 1, f"Expected >=1 indel in {sample}, got {len(indels)}"
-
-        # All PASS variants must satisfy configured variant_filter_min_depth=20 and min_af=0.1.
-        pass_records = [rec for rec in records if rec["FILTER"] == "PASS"]
-        assert len(pass_records) > 0
-        for rec in pass_records:
-            info = _parse_info_map(rec["INFO"])
-            assert int(info["DP"]) >= 20
-            assert float(info["AF"]) >= 0.1
-
-    @pytest.mark.parametrize("sample", SAMPLES)
-    def test_variants_tsv_has_expected_columns_and_matches_vcf_count(
-        self,
-        pipeline_run: PipelineRunResult,
-        sample: str,
-    ) -> None:
-        vcf_path = pipeline_run.results_dir / sample / f"{sample}.vcf"
+        bam_path = pipeline_run.results_dir / sample / f"{sample}.bam"
+        consensus_path = pipeline_run.results_dir / sample / f"{sample}.consensus.fasta"
         tsv_path = pipeline_run.results_dir / sample / f"{sample}_variants.tsv"
-        assert tsv_path.is_file() and tsv_path.stat().st_size > 0
 
-        _, _, vcf_records = _parse_vcf(vcf_path)
+        consensus_by_contig = _load_consensus_by_contig(consensus_path)
+        depths = _bam_depth_by_position(pipeline_run.samtools_bin, bam_path)
+
         with tsv_path.open(encoding="utf-8", newline="") as handle:
-            rows = list(csv.reader(handle, delimiter="\t"))
+            variant_rows = list(csv.DictReader(handle, delimiter="\t"))
 
-        assert rows[0] == EXPECTED_TSV_HEADER
-        data_rows = rows[1:]
-        assert len(data_rows) == len(vcf_records)
-        assert len(data_rows) > 0
-        assert {row[0] for row in data_rows} == set(EXPECTED_CONTIGS)
+        # Track coordinate shifts introduced by consensus insertions (AF >= 0.75).
+        ins_offsets: dict[str, list[tuple[int, int]]] = {contig: [] for contig in EXPECTED_CONTIGS}
+        for row in variant_rows:
+            if len(row["ALT"]) > len(row["REF"]) and float(row["AF"]) >= CONSENSUS_MIN_AF:
+                ins_offsets[row["CHROM"]].append((int(row["POS"]), len(row["ALT"]) - len(row["REF"])))
 
-    def test_respro_outputs_exist_for_trimmed_sample_and_are_absent_for_untrimmed(
+        # 1. Every reference position with depth < 20 is masked to 'N', and depth >= 20 is called non-'N'.
+        low_depth_count = 0
+        for contig in EXPECTED_CONTIGS:
+            cons_seq = consensus_by_contig[contig]
+            for pos, depth in depths[contig].items():
+                shift = sum(delta for ins_pos, delta in ins_offsets[contig] if ins_pos < pos)
+                base = cons_seq[pos - 1 + shift]
+                if depth < CONSENSUS_MIN_DEPTH:
+                    low_depth_count += 1
+                    assert base == "N", f"{sample} {contig}:{pos} has depth {depth} < 20 but base={base!r}"
+                else:
+                    assert base != "N", f"{sample} {contig}:{pos} has depth {depth} >= 20 but masked as 'N'"
+        assert low_depth_count > 0, f"Expected genuine low-coverage positions in {sample} to verify N-masking"
+
+        # 2. Every consensus-level variant (AF >= 0.75, SNPs and indels) is reflected in the consensus.
+        consensus_variants = [row for row in variant_rows if float(row["AF"]) >= CONSENSUS_MIN_AF]
+        assert len(consensus_variants) > 0
+        for row in consensus_variants:
+            contig = row["CHROM"]
+            pos = int(row["POS"])
+            alt = row["ALT"].upper()
+            shift = sum(delta for ins_pos, delta in ins_offsets[contig] if ins_pos < pos)
+            observed = consensus_by_contig[contig][pos - 1 + shift : pos - 1 + shift + len(alt)]
+            assert observed == alt, (
+                f"{sample} {contig}:{pos} expected consensus {alt!r} (AF={row['AF']}), got {observed!r}"
+            )
+
+        # 3. Known sub-consensus variant HSV_1_UL30:1246 T>C (AF < 0.75) yields IUPAC ambiguity 'Y'.
+        shift_1246 = sum(delta for ins_pos, delta in ins_offsets["HSV_1_UL30"] if ins_pos < 1246)
+        assert consensus_by_contig["HSV_1_UL30"][1246 - 1 + shift_1246] == "Y"
+
+    def test_respro_and_summary_report_contain_expected_sample_content(
         self,
         pipeline_run: PipelineRunResult,
     ) -> None:
-        trimmed_dir = pipeline_run.results_dir / "sample_trimmed"
-        respro_html = trimmed_dir / "sample_trimmed.respro.html"
-        respro_json = trimmed_dir / "sample_trimmed.respro.results.json"
-        respro_tsv = trimmed_dir / "sample_trimmed.respro.results.tsv"
-        respro_pdf = trimmed_dir / "sample_trimmed.respro.report.pdf"
+        respro_html = (
+            pipeline_run.results_dir / "sample_trimmed/sample_trimmed.respro.html"
+        ).read_text(encoding="utf-8")
+        assert "sample_trimmed" in respro_html
+        assert "UL23" in respro_html and "UL30" in respro_html
 
-        assert respro_html.is_file() and respro_html.stat().st_size > 0
-        assert respro_json.is_file() and respro_json.stat().st_size > 0
-        assert respro_tsv.is_file() and respro_tsv.stat().st_size > 0
-        assert respro_pdf.is_file() and respro_pdf.stat().st_size > 0
-        assert respro_pdf.read_bytes().startswith(b"%PDF-")
+        respro_json = json.loads(
+            (pipeline_run.results_dir / "sample_trimmed/sample_trimmed.respro.results.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert respro_json
 
-        html_text = respro_html.read_text(encoding="utf-8")
-        assert "sample_trimmed" in html_text
-        assert "UL23" in html_text
-        assert "UL30" in html_text
-
-        parsed_json = json.loads(respro_json.read_text(encoding="utf-8"))
-        assert parsed_json
-
-        untrimmed_dir = pipeline_run.results_dir / "sample_untrimmed"
-        assert list(untrimmed_dir.glob("*.respro*")) == []
-
-    def test_bamdash_plots_fastp_reports_and_run_summary_html_are_complete(
-        self,
-        pipeline_run: PipelineRunResult,
-    ) -> None:
-        for sample in SAMPLES:
-            plot_html = pipeline_run.results_dir / sample / f"{sample}_plot.html"
-            fastp_html = pipeline_run.results_dir / sample / f"{sample}.fastp.html"
-            assert plot_html.is_file() and plot_html.stat().st_size > 0
-            assert "<html" in plot_html.read_text(encoding="utf-8").lower()
-            assert fastp_html.is_file() and fastp_html.stat().st_size > 0
-
-        summary_path = pipeline_run.results_dir / "report_summary.html"
-        assert summary_path.is_file() and summary_path.stat().st_size > 0
-        summary_html = summary_path.read_text(encoding="utf-8")
+        summary_html = (pipeline_run.results_dir / "report_summary.html").read_text(encoding="utf-8")
         assert "sample_trimmed" in summary_html
         assert "sample_untrimmed" in summary_html
-        assert "HSV_1_UL23" in summary_html
-        assert "HSV_1_UL30" in summary_html
         assert "sample_trimmed/sample_trimmed.respro.html" in summary_html
-        assert "Amplicon" in summary_html or "amplicon" in summary_html
-        assert "Variant" in summary_html or "variant" in summary_html

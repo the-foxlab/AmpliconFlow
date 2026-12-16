@@ -6,7 +6,7 @@ AmpliconFlow uses a pytest suite organized into unit, workflow, and integration 
 |---|---|---|---|
 | **Unit** | `tests/unit/` | Python scripts and workflow helpers (`mask_refs.py`, `primers_to_amplicons.py`, `report_summary.py`, `snakefile_helpers.py`) | Python 3.11 + `requirements_pytest.txt` (no bioinformatics conda envs) |
 | **Workflow** | `tests/workflow/` | Snakemake `--dry-run` DAG rule sets, multi-reference fan-out, reference deduplication, JSON Schema config validation, and `snakemake --lint` | Snakemake 9 base env (`workflow/envs/base.yaml`) + `pytest` |
-| **Integration** | `tests/integration/` | End-to-end `snakemake --use-conda` smoke test on the scrubbed HSV-1 dataset (`sample_trimmed` + `sample_untrimmed`) with semantic output assertions | Snakemake 9 base env + `pytest` + `conda` (reuses `--conda-prefix`) |
+| **Integration** | `tests/integration/` | End-to-end `snakemake --use-conda --notemp` test on the scrubbed HSV-1 dataset verifying presence of all final and intermediate files, exact variant/consensus stability, BAM primer trimming, low-coverage masking, and variant reflection in consensus | Snakemake 9 base env + `pytest` + `conda` (reuses `--conda-prefix`) |
 
 ---
 
@@ -46,7 +46,7 @@ Registered via `tests/cli_options.py` (preloaded in `pyproject.toml`):
 
 ## Test Fixtures
 
-See [`fixtures/README.md`](fixtures/README.md) for details on the host-scrubbed, anonymized viral test dataset under `tests/fixtures/viral/` and how it was generated.
+See [`integration/fixtures/README.md`](integration/fixtures/README.md) for details on the host-scrubbed, anonymized viral test dataset under `tests/integration/fixtures/viral/` and how it was generated.
 
 ---
 
