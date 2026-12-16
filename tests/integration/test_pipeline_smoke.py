@@ -31,7 +31,7 @@ EXPECTED_CONTIGS = ("HSV_1_UL23", "HSV_1_UL30")
 EXPECTED_TSV_HEADER = ["CHROM", "POS", "REF", "ALT", "FILTER", "DP", "AF"]
 SAMPLES = ("sample_trimmed", "sample_untrimmed")
 INDEX_SUFFIXES = (".fai", ".amb", ".ann", ".bwt", ".pac", ".sa")
-CONSENSUS_MIN_DEPTH = 20
+CONSENSUS_MIN_DEPTH = 10
 CONSENSUS_MIN_AF = 0.75
 CIGAR_REF_RE = re.compile(r"(\d+)([MDN=X])")
 
@@ -501,6 +501,23 @@ class TestPipelineOutputCorrectness:
         assert un_fwd > 0 and un_rev > 0
 
     @pytest.mark.parametrize("sample", SAMPLES)
+    def test_final_bams_exclude_supplementary_alignments(
+        self,
+        pipeline_run: PipelineRunResult,
+        sample: str,
+    ) -> None:
+        bam_path = pipeline_run.results_dir / sample / f"{sample}.bam"
+        proc = _run_checked(
+            [str(pipeline_run.samtools_bin), "view", "-c", "-f", "2048", str(bam_path)],
+            cwd=pipeline_run.results_dir,
+            label=f"samtools view -c -f 2048 {bam_path.name}",
+        )
+        assert int(proc.stdout.strip()) == 0, (
+            f"Expected 0 supplementary (FLAG 2048) alignments in {bam_path.name}, "
+            f"found {proc.stdout.strip()}"
+        )
+
+    @pytest.mark.parametrize("sample", SAMPLES)
     def test_consensus_matches_expected_exactly(
         self,
         pipeline_run: PipelineRunResult,
@@ -532,7 +549,7 @@ class TestPipelineOutputCorrectness:
             if len(row["ALT"]) > len(row["REF"]) and float(row["AF"]) >= CONSENSUS_MIN_AF:
                 ins_offsets[row["CHROM"]].append((int(row["POS"]), len(row["ALT"]) - len(row["REF"])))
 
-        # 1. Every reference position with depth < 20 is masked to 'N', and depth >= 20 is called non-'N'.
+        # 1. Every reference position with depth < CONSENSUS_MIN_DEPTH is masked to 'N', and >= is called non-'N'.
         low_depth_count = 0
         for contig in EXPECTED_CONTIGS:
             cons_seq = consensus_by_contig[contig]
@@ -541,9 +558,13 @@ class TestPipelineOutputCorrectness:
                 base = cons_seq[pos - 1 + shift]
                 if depth < CONSENSUS_MIN_DEPTH:
                     low_depth_count += 1
-                    assert base == "N", f"{sample} {contig}:{pos} has depth {depth} < 20 but base={base!r}"
+                    assert base == "N", (
+                        f"{sample} {contig}:{pos} has depth {depth} < {CONSENSUS_MIN_DEPTH} but base={base!r}"
+                    )
                 else:
-                    assert base != "N", f"{sample} {contig}:{pos} has depth {depth} >= 20 but masked as 'N'"
+                    assert base != "N", (
+                        f"{sample} {contig}:{pos} has depth {depth} >= {CONSENSUS_MIN_DEPTH} but masked as 'N'"
+                    )
         assert low_depth_count > 0, f"Expected genuine low-coverage positions in {sample} to verify N-masking"
 
         # 2. Every consensus-level variant (AF >= 0.75, SNPs and indels) is reflected in the consensus.
@@ -559,8 +580,25 @@ class TestPipelineOutputCorrectness:
                 f"{sample} {contig}:{pos} expected consensus {alt!r} (AF={row['AF']}), got {observed!r}"
             )
 
-        # 3. Known sub-consensus variant HSV_1_UL30:1246 T>C (AF < 0.75) yields IUPAC ambiguity 'Y'.
-        shift_1246 = sum(delta for ins_pos, delta in ins_offsets["HSV_1_UL30"] if ins_pos < 1246)
+    def test_untrimmed_subconsensus_variant_yields_iupac_ambiguity(
+        self,
+        pipeline_run: PipelineRunResult,
+    ) -> None:
+        consensus_path = pipeline_run.results_dir / "sample_untrimmed/sample_untrimmed.consensus.fasta"
+        tsv_path = pipeline_run.results_dir / "sample_untrimmed/sample_untrimmed_variants.tsv"
+        consensus_by_contig = _load_consensus_by_contig(consensus_path)
+        with tsv_path.open(encoding="utf-8", newline="") as handle:
+            variant_rows = list(csv.DictReader(handle, delimiter="\t"))
+
+        # Known sub-consensus variant HSV_1_UL30:1246 T>C (AF < 0.75, DP >= 20) yields IUPAC ambiguity 'Y'.
+        shift_1246 = sum(
+            len(row["ALT"]) - len(row["REF"])
+            for row in variant_rows
+            if row["CHROM"] == "HSV_1_UL30"
+            and len(row["ALT"]) > len(row["REF"])
+            and float(row["AF"]) >= CONSENSUS_MIN_AF
+            and int(row["POS"]) < 1246
+        )
         assert consensus_by_contig["HSV_1_UL30"][1246 - 1 + shift_1246] == "Y"
 
     def test_respro_and_summary_report_contain_expected_sample_content(

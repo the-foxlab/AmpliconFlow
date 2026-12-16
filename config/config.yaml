@@ -5,23 +5,23 @@
 #   sample, reference_fasta, r1, r2
 # Optional sample sheet columns:
 #   bed, respro_db
-sample_sheet: example_sample_sheet.csv
-results_dir: results
+sample_sheet: example_sample_sheet.csv  # CSV sample sheet path (required: sample, reference_fasta, r1, r2; optional: bed, respro_db)
+results_dir: results                    # root output directory for results, staged references, and logs
 
 # Read QC and adapter/quality trimming (fastp)
-fastp_min_base_quality: 20
-fastp_min_read_length: 30
-fastp_extra_args: ""
+fastp_min_base_quality: 20              # minimum Phred quality for a qualified base (fastp --qualified_quality_phred)
+fastp_min_read_length: 30               # minimum read length in bases to keep after trimming (fastp --length_required)
+fastp_extra_args: ""                    # additional CLI flags passed verbatim to fastp
 
 # Read alignment (BWA MEM)
-bwa_min_alignment_score: 30  # minimum alignment score to output (bwa mem -T)
-bwa_max_xa_hits: 5           # max alternative hits with score >80% of best to report in XA (bwa mem -h)
-bwa_extra_args: ""
+bwa_min_alignment_score: 30             # minimum alignment score to output (bwa mem -T)
+bwa_max_xa_hits: 5                      # max alternative hits with score >80% of best to report in XA (bwa mem -h)
+bwa_extra_args: ""                      # additional CLI flags passed verbatim to bwa mem
 
 # Post-mapping alignment filtering (samtools view)
-mapping_required_sam_flags: 3  # require paired and properly paired reads (samtools view -f)
-mapping_excluded_sam_flags: 4  # exclude unmapped reads (samtools view -F)
-mapping_min_mapq: 15           # minimum mapping quality (samtools view -q)
+mapping_required_sam_flags: 3           # required SAM bitmask (samtools view -f): 3=paired+proper_pair (default), 1=paired (incl. discordant), 0=none
+mapping_excluded_sam_flags: 2308        # excluded SAM bitmask (samtools view -F): 2308=unmapped+secondary+supplementary (default, primary only), 2052=unmapped+supplementary, 260=unmapped+secondary, 4=unmapped only, 3844=also qcfail+dup
+mapping_min_mapq: 15                    # minimum MAPQ (samtools view -q): 15 (default); set 0 for unmasked duplicated viral regions (or N-mask one repeat copy in reference FASTA)
 
 # Amplicon primer trimming (iVar trim)
 ivar_trim_min_read_length: 50       # minimum read length after trimming (ivar trim -m)
@@ -34,22 +34,22 @@ consensus_include_anomalous_pairs: true        # include anomalous read pairs (s
 consensus_output_zero_depth_positions: true    # include zero-depth positions (samtools mpileup -a)
 consensus_max_pileup_depth: 0                  # max per-file pileup depth; 0 disables cap (samtools mpileup -d)
 consensus_mpileup_min_base_quality: 0          # minimum Phred quality in mpileup (samtools mpileup -Q)
-consensus_min_base_quality: 30                 # minimum Phred quality in iVar consensus (ivar consensus -q)
+consensus_min_base_quality: 20                 # minimum Phred quality in iVar consensus (ivar consensus -q)
 consensus_min_allele_frequency: 0.75           # minimum allele frequency to call base (ivar consensus -t)
 consensus_min_insertion_frequency: 0.75        # minimum insertion frequency (ivar consensus -c)
-consensus_min_depth: 20                        # minimum read depth to call non-N base (ivar consensus -m)
+consensus_min_depth: 10                        # minimum read depth to call non-N base (ivar consensus -m)
 
 # Variant calling (samtools mpileup + iVar variants)
 ivar_variants_include_anomalous_pairs: true    # include anomalous read pairs (samtools mpileup -A)
 ivar_variants_max_pileup_depth: 0              # max per-file pileup depth; 0 disables cap (samtools mpileup -d)
 ivar_variants_disable_baq: true                # disable BAQ recalculation (samtools mpileup -B)
 ivar_variants_mpileup_min_base_quality: 0      # minimum Phred quality in mpileup (samtools mpileup -Q)
-ivar_variants_min_base_quality: 30             # minimum Phred quality in iVar variants (ivar variants -q)
-ivar_variants_min_allele_frequency: 0.0        # minimum allele frequency threshold (ivar variants -t)
+ivar_variants_min_base_quality: 20             # minimum Phred quality in iVar variants (ivar variants -q)
+ivar_variants_min_allele_frequency: 0.03       # minimum allele frequency threshold (ivar variants -t)
 
 # Variant filtering (lofreq filter)
 variant_filter_disable_lofreq_defaults: true   # disable LoFreq default filters for iVar VCFs (--no-defaults)
-variant_filter_min_depth: 20                   # minimum variant read depth (lofreq filter -v)
+variant_filter_min_depth: 10                   # minimum variant read depth (lofreq filter -v)
 variant_filter_max_depth: 0                    # maximum variant read depth; 0 disables upper cap (lofreq filter -V)
 variant_filter_min_allele_frequency: 0.1       # minimum variant allele frequency (lofreq filter -a)
 variant_filter_max_allele_frequency: 0.0       # maximum variant allele frequency; 0.0 disables upper cap (lofreq filter -A)
@@ -60,17 +60,17 @@ bcftools_norm_site_window: 1000                # sorting buffer window in bases 
 bcftools_norm_sort_mode: "pos"                 # sort order: pos or lex (--sort)
 
 # Tabular variant field extraction (SnpSift extractFields)
-snpsift_extract_fields: ["CHROM", "POS", "REF", "ALT", "FILTER", "DP", "AF"]
+snpsift_extract_fields: ["CHROM", "POS", "REF", "ALT", "FILTER", "DP", "AF"]  # ordered VCF fields extracted into *_variants.tsv (SnpSift extractFields)
 
 # Alignment coverage visualization (BAMdash)
 bamdash_bin_size: 10                           # coverage bin size in bases (bamdash -bs)
 bamdash_min_coverage_threshold: 10             # recovery coverage threshold in reads (bamdash -c)
-bamdash_min_base_quality: 30                   # minimum Phred quality for coverage calculation (bamdash -q)
+bamdash_min_base_quality: 20                   # minimum Phred quality for coverage calculation (bamdash -q)
 bamdash_export_svg: true                       # export SVG coverage plots alongside HTML
 bamdash_offline_mode: false                    # embed Plotly JS offline in HTML plots (bamdash --offline)
 
 # Antiviral resistance profiling (ResistanceProfiler / respro)
-respro_min_allele_frequency: 0.01              # minimum variant allele frequency (respro --min-af)
+respro_min_allele_frequency: 0.1               # minimum variant allele frequency (respro --min-af)
 respro_min_depth: 10                           # minimum read depth (respro --min-depth)
 respro_export_pdf: true                        # export PDF report (-e pdf)
 respro_export_json: true                       # export JSON report (-e json)

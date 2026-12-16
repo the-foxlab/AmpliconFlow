@@ -142,6 +142,10 @@ All workflow parameters use a flat, self-explanatory `snake_case` convention (`<
 - **Type & range checks:** Numeric thresholds (e.g., `mapping_min_mapq`, integer SAM bitmasks `mapping_required_sam_flags`/`mapping_excluded_sam_flags`, allele frequencies in `[0.0, 1.0]`) and enums (`bcftools_norm_ref_mismatch_action`, `bcftools_norm_sort_mode`) are enforced automatically.
 - **Defaults:** Supplying a minimal `--configfile` containing only `sample_sheet` populates all remaining parameters from `workflow/schemas/config.schema.yaml`.
 - **Overrides:** Override individual values on the CLI with `--config key=value` (for example `--config results_dir=out mapping_min_mapq=20`) or pass an alternate YAML via `--configfile path/to/my_config.yaml`.
+- **Post-mapping filtering (`samtools view`):**
+  - `mapping_required_sam_flags` (`-f`, default `3`): `3` = paired & properly paired (default), `1` = paired (includes discordant pairs), `0` = no required flags.
+  - `mapping_excluded_sam_flags` (`-F`, default `2308`): `2308` (`4 + 256 + 2048`) = unmapped, secondary, and supplementary/chimeric alignments excluded (primary mapped alignments only, default); `2052` (`4 + 2048`) = unmapped + supplementary; `260` (`4 + 256`) = unmapped + secondary (retains supplementary); `4` = unmapped only; `3844` (`2308 + 512 + 1024`) = also excludes QC-fail and PCR/optical duplicates.
+  - `mapping_min_mapq` (`-q`, default `15`): BWA MEM emits all alignments down to `MAPQ=0` and `samtools view -q` performs MAPQ filtering. Lower to `0` when mapping against unmasked duplicated viral regions (e.g., inverted/terminal repeats where multi-mappers get `MAPQ=0`); where possible, `N`-masking one repeat copy in the reference FASTA is preferred so `mapping_min_mapq: 15` can stay enabled.
 
 ## Running the workflow
 

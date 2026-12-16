@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -64,6 +65,22 @@ def _parse_job_stats(output: str) -> dict[str, int]:
         if match and match.group(1) != "total":
             counts[match.group(1)] = int(match.group(2))
     return counts
+
+
+def _extract_map_reads_filter_flags(output: str) -> tuple[str, str, str]:
+    """Parse (-f value, -F value, -q value) from map_reads' rendered samtools view -b command."""
+    matches: list[list[str]] = []
+    for line in output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("samtools view -b ") and " -F " in stripped:
+            matches.append(shlex.split(stripped))
+    assert len(matches) == 1, f"Expected 1 map_reads samtools view line, found {len(matches)}:\n{output}"
+    tokens = matches[0]
+    return (
+        tokens[tokens.index("-f") + 1],
+        tokens[tokens.index("-F") + 1],
+        tokens[tokens.index("-q") + 1],
+    )
 
 
 def _dry_run_job_stats(sheet: Path, results_dir: Path) -> dict[str, int]:
@@ -235,3 +252,78 @@ def test_cli_config_overrides_propagate_into_rendered_rule_commands(make_sheet) 
     combined = result.stdout + "\n" + result.stderr
     assert "-q 23" in combined
     assert "--no-svg" in combined
+
+
+@pytest.mark.parametrize(
+    ("config_overrides", "expected_required_flags", "expected_excluded_flags", "expected_min_mapq"),
+    [
+        ([], "3", "2308", "15"),
+        (["mapping_excluded_sam_flags=4"], "3", "4", "15"),
+        (["mapping_required_sam_flags=1", "mapping_excluded_sam_flags=260"], "1", "260", "15"),
+        (["mapping_min_mapq=0"], "3", "2308", "0"),
+        (["mapping_min_mapq=23"], "3", "2308", "23"),
+    ],
+    ids=[
+        "defaults",
+        "retain_secondary_and_supplementary",
+        "custom_required_and_excluded_flags",
+        "mapq_zero_for_duplicated_regions",
+        "custom_mapq_23",
+    ],
+)
+def test_map_reads_renders_expected_samtools_filter_flags(
+    make_sheet,
+    config_overrides: list[str],
+    expected_required_flags: str,
+    expected_excluded_flags: str,
+    expected_min_mapq: str,
+) -> None:
+    sheet, out = make_sheet([("s_map", False, False)])
+
+    result = _run_snakemake(
+        [
+            "--dry-run",
+            "-p",
+            "--config",
+            f"sample_sheet={sheet}",
+            f"results_dir={out}",
+            *config_overrides,
+        ]
+    )
+
+    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    required_flags, excluded_flags, min_mapq = _extract_map_reads_filter_flags(
+        result.stdout + "\n" + result.stderr
+    )
+    assert required_flags == expected_required_flags
+    assert excluded_flags == expected_excluded_flags
+    assert min_mapq == expected_min_mapq
+
+
+@pytest.mark.parametrize(
+    "invalid_override",
+    [
+        "mapping_min_mapq=-1",
+        "bwa_min_alignment_score=-1",
+        "mapping_excluded_sam_flags=4096",
+    ],
+    ids=["negative_mapq", "negative_bwa_score", "excluded_sam_flags_out_of_range"],
+)
+def test_invalid_mapping_config_fails_schema_validation(
+    make_sheet,
+    invalid_override: str,
+) -> None:
+    sheet, out = make_sheet([("s_invalid", False, False)])
+
+    result = _run_snakemake(
+        [
+            "--dry-run",
+            "--config",
+            f"sample_sheet={sheet}",
+            f"results_dir={out}",
+            invalid_override,
+        ]
+    )
+
+    assert result.returncode != 0
+    assert "Error validating config file" in (result.stdout + result.stderr)

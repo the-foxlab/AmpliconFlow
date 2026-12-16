@@ -74,16 +74,20 @@ properties:
     maximum: 4095
     default: 3
     description: >
-      SAM bitmask of flags that must all be set to retain a mapped read (samtools view -f;
-      default 3 requires paired and properly paired reads).
+      SAM bitmask of flags that must all be set to retain a mapped read (samtools view -f).
+      Common values: 3 (paired and properly paired, default), 1 (paired, including discordant
+      pairs), 0 (no required flags).
   mapping_excluded_sam_flags:
     type: integer
     minimum: 0
     maximum: 4095
-    default: 4
+    default: 2308
     description: >
-      SAM bitmask of flags for which any set bit excludes a read (samtools view -F;
-      default 4 excludes unmapped reads).
+      SAM bitmask of flags for which any set bit excludes a read (samtools view -F).
+      Common values: 2308 (4+256+2048: unmapped, secondary, and supplementary/chimeric —
+      primary mapped alignments only, default), 2052 (4+2048: unmapped + supplementary),
+      260 (4+256: unmapped + secondary, keeping supplementary alignments), 4 (unmapped only),
+      3844 (4+256+512+1024+2048: also excludes QC-fail and PCR/optical duplicates).
   mapping_min_mapq:
     type: integer
     minimum: 0
@@ -91,7 +95,10 @@ properties:
     default: 15
     description: >
       Minimum mapping quality (MAPQ) required to retain an alignment after BWA MEM mapping
-      (samtools view -q).
+      (samtools view -q). Lower to 0 only when mapping against unmasked duplicated viral
+      regions (e.g., inverted or terminal repeats where BWA MEM assigns MAPQ=0 to multi-mapping
+      reads); masking one repeat copy in the reference FASTA is generally preferred so unique
+      mapping quality filtering can remain active.
 
   # Amplicon primer trimming (iVar trim)
   ivar_trim_min_read_length:
@@ -155,7 +162,7 @@ properties:
     type: integer
     minimum: 0
     maximum: 93
-    default: 30
+    default: 20
     description: >
       Minimum Phred base quality required by iVar consensus to count a base at a position
       (ivar consensus -q).
@@ -178,7 +185,7 @@ properties:
   consensus_min_depth:
     type: integer
     minimum: 0
-    default: 20
+    default: 10
     description: >
       Minimum read depth required by iVar consensus to call a base instead of N
       (ivar consensus -m).
@@ -215,7 +222,7 @@ properties:
     type: integer
     minimum: 0
     maximum: 93
-    default: 30
+    default: 20
     description: >
       Minimum Phred base quality required by iVar variants to count a base during variant
       calling (ivar variants -q).
@@ -223,10 +230,11 @@ properties:
     type: number
     minimum: 0.0
     maximum: 1.0
-    default: 0.0
+    default: 0.03
     description: >
       Minimum allele frequency threshold (0.0-1.0) for iVar variant calling
-      (ivar variants -t; 0.0 emits all candidates for downstream filtering).
+      (ivar variants -t; 0.03 matches iVar's default and leaves headroom below
+      variant_filter_min_allele_frequency).
 
   # Variant filtering (lofreq filter)
   variant_filter_disable_lofreq_defaults:
@@ -238,7 +246,7 @@ properties:
   variant_filter_min_depth:
     type: integer
     minimum: 0
-    default: 20
+    default: 10
     description: >
       Minimum read depth required to retain a variant during lofreq filter
       (lofreq filter -v).
@@ -334,7 +342,7 @@ properties:
     type: integer
     minimum: 0
     maximum: 93
-    default: 30
+    default: 20
     description: >
       Minimum Phred base quality counted by BAMdash when computing coverage statistics
       (bamdash -q).
@@ -356,7 +364,7 @@ properties:
     type: number
     minimum: 0.0
     maximum: 1.0
-    default: 0.01
+    default: 0.1
     description: >
       Minimum variant allele frequency (0.0-1.0) evaluated by ResistanceProfiler when
       genotyping antiviral resistance mutations (respro --min-af).
